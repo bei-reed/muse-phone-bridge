@@ -25,14 +25,8 @@ Zero-config, one-tap pairing — then the bridge module does the heavy lifting.
 
 Install just this one module, and **Muse can operate your phone remotely** — pair it with a bot ([WeChat bot](https://github.com/bei-reed/wechat-ilink-muse-bridge/tree/clean-config-20261231)) and give commands from chat, anytime and anywhere. The root tier ships the complete **phonebridge module** (Magisk / KernelSU / SukiSU) inside the app; your Muse flashes, hot-loads and configures it, and once the module bridge is up, the app itself can be closed or uninstalled.
 
-**🌐 Reroute-direct — Muse with no proxy app**
-- No clash, no proxy app, no subscription rules — Muse just works, with nothing to keep alive.
-- Only Muse's own traffic is captured (FCM push optional); every other app is untouched. No GPT/Google capture, no global VPN takeover.
-- CF alias first, parallel TL probe, negative-cache fallback; FCM goes IPv6 direct → IPv4 → TL without kicking established push connections.
-- Coexists with clash: never required, and traffic only falls back to it when the bridge's own legs are unavailable.
-
 **🔀 Three connection legs, automatic failover**
-- **CF leg (Cloudflare)** — relay Worker + alias-domain reroute; fast first byte, encrypted envelope.
+- **CF leg (Cloudflare)** — relay Worker; fast first byte, encrypted envelope.
 - **TL leg (Tailscale)** — direct tailnet connection to the phone daemon: full command set, file streaming, live event subscription.
 - **Calendar leg (no relay)** — commands travel as encrypted calendar shards; zero third-party server, zero account, last-resort fallback. Retries reuse the same message id, so a command executes at most once.
 - Legs race and fail over automatically; any one leg configured is enough to start, the rest can be added later. One config file, one idempotent command your Muse runs for you.
@@ -66,7 +60,6 @@ The app is the front door: it generates the relay and a one-step pairing prompt,
 
 - **One-tap upgrade** — start no-root, upgrade to ADB/root later without re-pairing; you choose, nothing is silently escalated.
 - **Self-healing relay** — multiple front doors, health checks, automatic switching, one-tap recovery prompt if a relay dies.
-- **Reroute in every tier** — no-root reroutes via the app's VPN service scoped to Muse; root does it in the module.
 - Background keepalive, in-app update check, clean two-tab Miuix UI with plain-language status.
 
 ### Quick start (about a minute)
