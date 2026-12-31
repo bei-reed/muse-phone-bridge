@@ -10,7 +10,7 @@ Open the app, pick a mode, send one prompt — your Muse pairs with your phone.
 [![Platform](https://img.shields.io/badge/platform-Android-3DDC84?logo=android&logoColor=white)](https://github.com/beichaoze-boop/muse-zero-bridge)
 [![Modes](https://img.shields.io/badge/modes-No--root%20%7C%20ADB%20%7C%20Root-blue)](https://github.com/beichaoze-boop/muse-zero-bridge)
 [![License](https://img.shields.io/badge/license-Apache--2.0-green)](https://www.apache.org/licenses/LICENSE-2.0)
-[![Version](https://img.shields.io/badge/app-v1.9.32-orange)](https://pan.quark.cn/s/096c3035370d)
+[![Version](https://img.shields.io/badge/app-v1.9.36-orange)](https://pan.quark.cn/s/096c3035370d)
 
 [English](#english) · [中文](#中文) · [Download / 下载更新](https://pan.quark.cn/s/096c3035370d)
 
@@ -97,6 +97,7 @@ The root tier ships the complete **phonebridge module** (Magisk / KernelSU / Suk
 
 ### Download & updates
 
+- **Latest release v1.9.36 (GitHub):** https://github.com/beichaoze-boop/muse-zero-bridge/releases
 - **Quark Drive (recommended for users in China):** https://pan.quark.cn/s/096c3035370d
 - Or tap **Check for updates** on the app's home page — it compares against the latest package in the Quark share and takes you there to download.
 
@@ -193,6 +194,7 @@ root 档把完整的 **phonebridge 桥模块**（Magisk / KernelSU / SukiSU）�
 
 ### 下载与更新
 
+- **最新版 v1.9.36（GitHub）：** https://github.com/beichaoze-boop/muse-zero-bridge/releases
 - **夸克网盘（国内推荐）：** https://pan.quark.cn/s/096c3035370d
 - 也可以在 App 首页点「检查更新」，自动比对夸克分享里的最新安装包并跳转下载。
 
