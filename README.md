@@ -8,10 +8,10 @@
 Zero-config, one-tap pairing — then the bridge module does the heavy lifting.
 零配置一键配对，剩下的交给桥模块。
 
-[![Platform](https://img.shields.io/badge/platform-Android-3DDC84?logo=android&logoColor=white)](https://github.com/beichaoze-boop/muse-zero-bridge)
-[![Modes](https://img.shields.io/badge/modes-No--root%20%7C%20ADB%20%7C%20Root-blue)](https://github.com/beichaoze-boop/muse-zero-bridge)
+[![Platform](https://img.shields.io/badge/platform-Android-3DDC84?logo=android&logoColor=white)](https://github.com/bei-reed/muse-zero-bridge)
+[![Modes](https://img.shields.io/badge/modes-No--root%20%7C%20ADB%20%7C%20Root-blue)](https://github.com/bei-reed/muse-zero-bridge)
 [![License](https://img.shields.io/badge/license-Apache--2.0-green)](https://www.apache.org/licenses/LICENSE-2.0)
-[![Version](https://img.shields.io/badge/app-v1.9.36-orange)](https://pan.quark.cn/s/096c3035370d)
+[![Version](https://img.shields.io/badge/app-v1.9.37-orange)](https://pan.quark.cn/s/096c3035370d)
 
 [English](#english) · [中文](#中文) · [Download / 下载更新](https://pan.quark.cn/s/096c3035370d)
 
@@ -23,7 +23,7 @@ Zero-config, one-tap pairing — then the bridge module does the heavy lifting.
 
 ### ⭐ Highlights — the bridge module
 
-Install just this one module, and **Muse can operate your phone remotely** — pair it with a bot and give commands from chat, anytime and anywhere. The root tier ships the complete **phonebridge module** (Magisk / KernelSU / SukiSU) inside the app; your Muse flashes, hot-loads and configures it, and once the module bridge is up, the app itself can be closed or uninstalled.
+Install just this one module, and **Muse can operate your phone remotely** — pair it with a bot ([WeChat bot](https://github.com/bei-reed/wechat-ilink-muse-bridge/tree/clean-config-20261231)) and give commands from chat, anytime and anywhere. The root tier ships the complete **phonebridge module** (Magisk / KernelSU / SukiSU) inside the app; your Muse flashes, hot-loads and configures it, and once the module bridge is up, the app itself can be closed or uninstalled.
 
 **🌐 Reroute-direct — Muse with no proxy app**
 - No clash, no proxy app, no subscription rules — Muse just works, with nothing to keep alive.
@@ -77,7 +77,7 @@ The app is the front door: it generates the relay and a one-step pairing prompt,
 
 ### Download & updates
 
-- **Latest release v1.9.36 (GitHub):** https://github.com/beichaoze-boop/muse-zero-bridge/releases
+- **Latest release v1.9.37 (GitHub):** https://github.com/bei-reed/muse-zero-bridge/releases
 - **Quark Drive (recommended in China):** https://pan.quark.cn/s/096c3035370d
 - Or tap **Check for updates** in the app.
 
@@ -99,7 +99,7 @@ Apache-2.0.
 
 ### ⭐ 功能亮点——桥模块
 
-仅需安装这一个模块，**Muse 即可远程控制你的手机**；搭配 bot 使用，随时随地在聊天中下达指令。root 档把完整的 **phonebridge 桥模块**（Magisk / KernelSU / SukiSU）直接内置在 App 里，刷入、热加载、配置全由你的 Muse 完成；模块桥一通，App 本身就可以关闭甚至卸载。
+仅需安装这一个模块，**Muse 即可远程控制你的手机**；搭配 bot（[微信 bot](https://github.com/bei-reed/wechat-ilink-muse-bridge/tree/clean-config-20261231)）使用，随时随地在聊天中下达指令。root 档把完整的 **phonebridge 桥模块**（Magisk / KernelSU / SukiSU）直接内置在 App 里，刷入、热加载、配置全由你的 Muse 完成；模块桥一通，App 本身就可以关闭甚至卸载。
 
 **🌐 改道直连——Muse 免代理运行**
 - 不用开 clash、不用装代理 App、不用维护订阅和规则，Muse 直接就能用，没有代理要保活。
@@ -153,7 +153,7 @@ App 是大门：自动生成中继和一步配对提示词，你把提示词整�
 
 ### 下载与更新
 
-- **最新版 v1.9.36（GitHub）：** https://github.com/beichaoze-boop/muse-zero-bridge/releases
+- **最新版 v1.9.37（GitHub）：** https://github.com/bei-reed/muse-zero-bridge/releases
 - **夸克网盘（国内推荐）：** https://pan.quark.cn/s/096c3035370d
 - 也可以在 App 首页点「检查更新」。
 
