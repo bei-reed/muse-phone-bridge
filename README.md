@@ -54,6 +54,38 @@ That's it. The connection is maintained automatically by the app; there is nothi
 - **In-app update check** — check for new versions from the home page and download updates via Quark Drive.
 - **Clean, guided UI** — two tabs (Pairing / Panel), plain-language status, Miuix-style design. Everything a user needs is guided in the app; technical details stay out of the way.
 
+### Bridge module (root) — full feature set
+
+The root tier ships the complete **phonebridge module** (Magisk / KernelSU / SukiSU) inside the app — no separate download. Flashing, hot-loading and configuration are done by your Muse; once the module bridge is up, the app itself can be closed or uninstalled and everything keeps working through the module.
+
+**Three connection legs, automatic failover**
+- **CF leg (Cloudflare)** — relay Worker + alias-domain reroute; fast first byte, encrypted envelope.
+- **TL leg (Tailscale)** — direct tailnet connection to the phone daemon, full command set + file streaming + live event subscription.
+- **Calendar leg (no relay)** — commands travel as encrypted calendar shards; zero third-party server, zero account, works as the last-resort fallback. Retries reuse the same message id, so a command executes at most once.
+- Legs race and fail over automatically (CF first, TL takes over on timeout, calendar as fallback); any one leg configured is enough to start, the rest can be added later. All configuration lives in one file and is applied by one idempotent command your Muse runs for you.
+
+**Traffic reroute-direct**
+- Only Muse's own traffic (and optionally FCM push) is captured and rerouted — every other app is untouched. No GPT/Google capture.
+- Muse traffic: CF alias first, parallel TL probe, negative-cache fallback; FCM: IPv6 direct → IPv4 → TL, without kicking established push connections.
+- Coexists with clash: clash core is never required, and turning clash on does not break the bridge — traffic only falls back to clash when the bridge's own legs are unavailable.
+
+**Phone control for Muse**
+- Root shell execution, batch commands and macros, permission tiers with on-phone confirmation for sensitive operations.
+- Accessibility element tree, tap / swipe / text input, screenshots.
+- **Virtual display** — run and operate apps on a background virtual screen without disturbing what is on the real screen; live status syncs to the Dynamic Island, no preview pops up unless you ask.
+- File push/pull with chunking, resume and MD5 verification; large files prefer the CF leg and fall back automatically.
+- Clipboard helper, notification sensing, mailbox / coordination events with near-instant wake-up.
+
+**Dynamic Island & approvals**
+- Working / stuck / done states with dynamic icons on the island; big-window controls (pause / stop / minimize back to island).
+- Approval requests surface on the island with real **Allow / Always allow / Deny** buttons — payment and credential cards are never bypassed.
+
+**Panel & self-maintenance**
+- Miuix-style module panel with true-value status cards and a 10-item health check (auto-run on open + manual re-check); the only traffic switch left is FCM.
+- Boot self-start, daemon keepalive with top priority (nice −10, anti-kill), log rotation and housekeeping.
+- Guards: auto-rotation guard after reboot, clone-profile (999) protection, CA certificate slot, optional hosts sync — all opt-in where they touch your setup.
+- Clean package: no personal domains, accounts or baked-in secrets; secrets are generated on-device, and the panel never shows fake-green leg status.
+
 ### Download & updates
 
 - **Quark Drive (recommended for users in China):** https://pan.quark.cn/s/096c3035370d
@@ -108,6 +140,38 @@ Muse Zero Bridge 把云端的 **Muse** 和你的 **Android 手机**连接起来�
 - **后台保活**——前台服务 + 唤醒/WiFi 锁 + 自动重启，桥随时可达。
 - **App 内检查更新**——首页点「检查更新」，有新版跳夸克网盘下载安装。
 - **干净的引导式界面**——两底栏（配对 / 面板）、大白话状态、Miuix 风格。用户要做的事 App 全程引导，技术细节不打扰。
+
+### 桥模块（root）——完整功能
+
+root 档把完整的 **phonebridge 桥模块**（Magisk / KernelSU / SukiSU）直接内置在 App 里，不用另行下载。刷入、热加载、配置全由你的 Muse 完成；模块桥一通，App 本身就可以关闭甚至卸载，后续一切都走模块桥。
+
+**三条连接腿，自动切换**
+- **CF 腿（Cloudflare）**——relay Worker + 别名域名改道，首字节快，加密信封传输。
+- **TL 腿（Tailscale）**——经 tailnet 直连手机守护进程，全指令集 + 文件流 + 事件实时订阅。
+- **日历腿（免中转）**——指令以加密日历分片往返，零第三方服务器、零账号，作为最后兜底；重试复用同一消息 id，指令至多执行一次。
+- 三条腿竞速自动切换（CF 先发、超时 TL 接管、日历兜底）；任意一条配好即可用，其余后补。全部配置只有一个真源文件，由 Muse 一条幂等命令配好。
+
+**改道直连**
+- 只捕获 Muse 自己的流量（FCM 推送可选），其他 App 完全不受影响；不捕获 GPT / Google。
+- Muse 流量：CF 别名第一、TL 并行探活、连败负缓存回退；FCM：IPv6 直连 → IPv4 → TL，不踢已建立的推送长连接。
+- 与 clash 共存：不依赖 clash 核心，开 clash 也不受影响——只有桥自己的腿都用不了时才落 clash 兜底。
+
+**给 Muse 的手机控制能力**
+- root shell 执行、批量命令与宏、权限分级，敏感操作手机端确认。
+- 无障碍元素树、点击 / 滑动 / 输入文字、截图。
+- **虚拟屏**——在后台虚拟屏运行和操作 App，不打扰真实屏幕；状态同步到超级岛，不自动弹预览。
+- 文件推送/拉取：分片、断点续传、MD5 校验；大文件优先 CF 腿、失败自动回退。
+- 剪贴板助手、通知感知、信箱/协调事件秒级唤醒。
+
+**超级岛与审批**
+- 工作中 / 卡住 / 完成动态图标上岛，大窗三按钮（暂停 / 停止 / 最小化回岛）。
+- 审批请求上超级岛，真 **允许 / 永久允许 / 拒绝** 按钮；支付与凭据卡不绕过。
+
+**面板与自维护**
+- Miuix 风格模块面板，状态卡读真值，10 项健康检查（打开自动跑 + 手动复检）；流量开关只剩 FCM 一个。
+- 开机自启、守护进程最高优先级保活（nice −10、防杀）、日志轮转与清理。
+- 守卫：重启后自动旋转守卫、分身（999）保护、CA 证书槽位、可选 hosts 同步——涉及你既有配置的都是 opt-in。
+- 干净包：不带任何个人域名、账号或烘焙密钥，secret 在设备本地生成，面板三腿状态不假绿。
 
 ### 下载与更新
 
