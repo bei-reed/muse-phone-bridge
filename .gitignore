@@ -1,0 +1,10 @@
+build/
+*.apk
+*.apk.idsig
+*.keystore
+*.keystore.*
+*.jar
+.muse-bridge.json
+.muse-bridge-noroot-signing-pass
+*.muse-github-snapshot-sync.json
+__pycache__/
