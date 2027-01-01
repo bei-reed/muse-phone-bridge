@@ -1,6 +1,8 @@
 <div align="center">
 
-# Muse Zero Bridge
+# Muse Phone Bridge
+
+> 原名 Muse Zero Bridge，v1.9.46 起改名 Muse Phone Bridge（突出 Muse 连手机的桥），包名与配对不变，旧仓库链接自动跳转。
 
 **一个模块，让 Muse 远程掌控你的手机。**
 **One module. Your phone, in Muse's hands.**
@@ -8,10 +10,10 @@
 零配置一键配对，剩下的交给桥模块。
 Zero-config, one-tap pairing — then the bridge module does the heavy lifting.
 
-[![Platform](https://img.shields.io/badge/platform-Android-3DDC84?logo=android&logoColor=white)](https://github.com/bei-reed/muse-zero-bridge)
-[![Modes](https://img.shields.io/badge/modes-No--root%20%7C%20ADB%20%7C%20Root-blue)](https://github.com/bei-reed/muse-zero-bridge)
+[![Platform](https://img.shields.io/badge/platform-Android-3DDC84?logo=android&logoColor=white)](https://github.com/bei-reed/muse-phone-bridge)
+[![Modes](https://img.shields.io/badge/modes-No--root%20%7C%20ADB%20%7C%20Root-blue)](https://github.com/bei-reed/muse-phone-bridge)
 [![License](https://img.shields.io/badge/license-Apache--2.0-green)](https://www.apache.org/licenses/LICENSE-2.0)
-[![Version](https://img.shields.io/badge/app-v1.9.40-orange)](https://pan.quark.cn/s/096c3035370d)
+[![Version](https://img.shields.io/badge/app-v1.9.46-orange)](https://pan.quark.cn/s/096c3035370d)
 
 [中文](#中文) · [English](#english) · [下载更新 / Download](https://pan.quark.cn/s/096c3035370d)
 
@@ -65,7 +67,7 @@ App 是大门：自动生成中继和一步配对提示词，你把提示词整�
 | **root 版** | 以上全部 + root shell 与完整桥模块 | 手机已 root 并授权本应用 |
 
 - **一键升档**——先免 root 上手，以后升 ADB/root 不用重新配对；由你选，不静默升权。
-- **ADB 档补满（v1.9.40）**——结构化操作代替只有裸 shell，一键配好权限（授权/无障碍/通知/电池白名单），Shizuku 后台助手常驻，不开无障碍也能读界面注入，App 内虚拟屏后台跑应用；能力状态逐项如实显示。
+- **ADB 档补满（v1.9.46）**——结构化操作代替只有裸 shell，一键配好权限（授权/无障碍/通知/电池白名单），Shizuku 后台助手常驻，不开无障碍也能读界面注入，App 内虚拟屏后台跑应用；能力状态逐项如实显示。
 - **中继自愈**——多条前门保活、自动检测切换，中继失效一键复制恢复提示词。
 - **三档都能改道**——免 root 用 App VPN 服务只圈 Muse，root 在模块层改道。
 - 后台保活拉满、App 内检查更新、两底栏 Miuix 界面大白话状态。
@@ -78,7 +80,7 @@ App 是大门：自动生成中继和一步配对提示词，你把提示词整�
 
 ### 下载与更新
 
-- **最新版 v1.9.40（GitHub）：** https://github.com/bei-reed/muse-zero-bridge/releases
+- **最新版 v1.9.46（GitHub）：** https://github.com/bei-reed/muse-phone-bridge/releases
 - **夸克网盘（国内推荐）：** https://pan.quark.cn/s/096c3035370d
 - 也可以在 App 首页点「检查更新」。
 
@@ -136,7 +138,7 @@ The app is the front door: it generates the relay and a one-step pairing prompt,
 | **Root** | Above + root shell and the full bridge module | Rooted phone, authorize this app |
 
 - **One-tap upgrade** — start no-root, upgrade to ADB/root later without re-pairing; you choose, nothing is silently escalated.
-- **ADB tier, filled in (v1.9.40)** — structured ops instead of raw shell only, one-tap bootstrap (permissions, accessibility, notification access, battery whitelist), a resident Shizuku UserService helper, UiAutomation screen reading/injection without enabling accessibility, and an in-app virtual display. Capability status is reported truthfully per item.
+- **ADB tier, filled in (v1.9.46)** — structured ops instead of raw shell only, one-tap bootstrap (permissions, accessibility, notification access, battery whitelist), a resident Shizuku UserService helper, UiAutomation screen reading/injection without enabling accessibility, and an in-app virtual display. Capability status is reported truthfully per item.
 - **Self-healing relay** — multiple front doors, health checks, automatic switching, one-tap recovery prompt if a relay dies.
 - Background keepalive, in-app update check, clean two-tab Miuix UI with plain-language status.
 
@@ -148,7 +150,7 @@ The app is the front door: it generates the relay and a one-step pairing prompt,
 
 ### Download & updates
 
-- **Latest release v1.9.40 (GitHub):** https://github.com/bei-reed/muse-zero-bridge/releases
+- **Latest release v1.9.46 (GitHub):** https://github.com/bei-reed/muse-phone-bridge/releases
 - **Quark Drive (recommended in China):** https://pan.quark.cn/s/096c3035370d
 - Or tap **Check for updates** in the app.
 
