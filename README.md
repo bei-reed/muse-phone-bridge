@@ -10,7 +10,7 @@ Zero-config, one-tap pairing — then the bridge module does the heavy lifting.
 
 [![Platform](https://img.shields.io/badge/platform-Android-3DDC84?logo=android&logoColor=white)](https://github.com/bei-reed/muse-phone-bridge)
 [![Modes](https://img.shields.io/badge/modes-No--root%20%7C%20ADB%20%7C%20Root-blue)](https://github.com/bei-reed/muse-phone-bridge)
-[![License](https://img.shields.io/badge/license-Apache--2.0-green)](https://www.apache.org/licenses/LICENSE-2.0)
+[![License](https://img.shields.io/badge/license-GPL--3.0-green)](https://www.gnu.org/licenses/gpl-3.0)
 [![Version](https://img.shields.io/badge/app-v1.9.46-orange)](https://pan.quark.cn/s/096c3035370d)
 
 [中文](#中文) · [English](#english) · [下载更新 / Download](https://pan.quark.cn/s/096c3035370d)
@@ -92,7 +92,7 @@ App 是大门：自动生成中继和一步配对提示词，你把提示词整�
 
 ### 许可证
 
-Apache-2.0。
+GPL-3.0。自由使用、修改和分发；衍生作品须以相同许可开源，不得闭源商用。
 
 ---
 
@@ -162,4 +162,4 @@ Source is being prepared for release here; the pairing/protocol documents for Mu
 
 ### License
 
-Apache-2.0.
+GPL-3.0. Free to use, modify and distribute; derivative works must be open-sourced under the same license — no closed-source commercial use.
