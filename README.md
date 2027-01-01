@@ -2,8 +2,6 @@
 
 # Muse Phone Bridge
 
-> 原名 Muse Zero Bridge，v1.9.46 起改名 Muse Phone Bridge（突出 Muse 连手机的桥），包名与配对不变，旧仓库链接自动跳转。
-
 **一个模块，让 Muse 远程掌控你的手机。**
 **One module. Your phone, in Muse's hands.**
 
