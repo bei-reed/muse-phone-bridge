@@ -33,6 +33,8 @@ Zero-config one-tap pairing · Open source (GPL-3.0) · v1.9.50
 
 不用 root、不用部署服务器、不用注册账号。配对后 Muse 能读界面、点击、滑动、截图、感知通知；以后想升 ADB / root，不用重新配对。
 
+**一个 Muse 控制多台安卓设备**：每台设备装桥 App 单独配对，Muse 按设备名选用，想管哪台管哪台。
+
 ### 三种模式：免 root 先行
 
 App 是大门：自动生成中继和一步配对提示词，你把提示词整段发给 Muse，手机上核对六位码点允许，完成。不用部署服务器、不用注册账号、不用改配置文件。
@@ -119,6 +121,8 @@ GPL-3.0。自由使用、修改和分发；衍生作品须以相同许可开源�
 ```
 
 No root, no servers, no accounts. After pairing Muse can read the screen, tap, swipe, screenshot and sense notifications; upgrade to ADB / root later without re-pairing.
+
+**One Muse, many Android devices**: install the bridge app on each device and pair separately; Muse picks devices by name.
 
 ### Three modes: start no-root
 
