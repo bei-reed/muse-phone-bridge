@@ -295,3 +295,9 @@ relay_fixed_and_sync:
 - 推荐页五件套：破冰访谈、触发词规则、定时循环、额度守卫、守望模板，一键复制。
 - 多设备：提示词带 device_name，status 返回 deviceName；每台手机单独配对、单独配置文件，按设备名选用。
 - 自动化：`node muse_client.mjs automation-list` / `automation-add --name 名字 --trigger notification|time --keyword 词 --package 包名 --hour 8 --minute 0 --action notify|open_app --text 提醒 --open-package 包名` / `automation-remove <id>`。通知与定时触发存手机本地执行，Muse 不在线也跑；总开关暂停时不触发。
+
+## Gemini 一键接入（v1.9.51）
+
+发现与模板里有 Gemini 卡与详情页三步：AI Studio 拿 key（不进聊天，
+走 Secure Vault）→ 复制提示词 Muse 在 VM 装 gemini-api-cli 并
+装官方 gemini-skills 技能 → generate 验活。

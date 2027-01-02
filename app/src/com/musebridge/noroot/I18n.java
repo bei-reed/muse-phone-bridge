@@ -78,6 +78,8 @@ public class I18n {
     p("需要：手机已 root 并授权本应用", "Needs: rooted phone, app authorized");
     p("中继链接", "Relay link");
     p("发现与模板", "Discover & templates");
+    p("Gemini 一键接入", "Gemini one-tap setup");
+    p("让 Muse 用上 Gemini 生成文字图片视频", "Let Muse use Gemini for text, images and video");
     p("技能与连接器推荐", "Skills & connectors");
     p("现成玩法，点开复制就能让 Muse 开通", "Ready-made setups, copy to enable");
     p("文件快传", "File transfer");

@@ -1,6 +1,6 @@
-# Source layout (v1.9.50)
+# Source layout (v1.9.51)
 
-- `app/` — Android app source (Java, no Gradle; built by `build.sh` with aapt2/javac/d8).
+- `app/` — Android app source (Java, no Gradle; built by `build.sh` (full) / `build-lite.sh` (no-root edition) with aapt2/javac/d8).
 - `tools/muse_client.mjs` — Muse-side client (Node >= 18, zero dependencies).
 - `skill/`, `docs/` — pairing/protocol documents shipped in the app dist bundle.
 - `relay/deploy_own_cf.mjs` — optional self-hosted Cloudflare relay deployer (your own account).

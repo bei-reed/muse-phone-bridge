@@ -55,7 +55,7 @@ import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
-export const VERSION = '1.9.50';
+export const VERSION = '1.9.51';
 export const modeRank = (m) => (m === 'root' ? 2 : m === 'adb' ? 1 : 0);
 export const isModeUpgrade = (from, to) => modeRank(to) > modeRank(from);
 

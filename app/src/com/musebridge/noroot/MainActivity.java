@@ -953,6 +953,7 @@ public class MainActivity extends Activity {
     else if ("donate".equals(page)) buildDonate();
     else if ("wechatbot".equals(page)) buildWechatBot();
     else if ("discover".equals(page)) buildDiscover();
+    else if ("gemini".equals(page)) buildGemini();
     else if ("filetransfer".equals(page)) buildFileTransfer();
     else if ("panel".equals(page)) buildPanel();
     else buildHome();
@@ -2101,7 +2102,8 @@ public class MainActivity extends Activity {
     String[][] hubItems = {
         {"discover", "技能与连接器推荐", "现成玩法，点开复制就能让 Muse 开通"},
         {"filetransfer", "文件快传", "选手机里的文件，发给 Muse 处理"},
-        {"wechatbot", "微信 bot", "在微信里发消息指挥 Muse"}};
+        {"wechatbot", "微信 bot", "在微信里发消息指挥 Muse"},
+        {"gemini", "Gemini 一键接入", "让 Muse 用上 Gemini 生成文字图片视频"}};
     for (int i = 0; i < hubItems.length; i++) {
       final String dest = hubItems[i][0];
       LinearLayout r = new LinearLayout(this);
@@ -2132,7 +2134,10 @@ public class MainActivity extends Activity {
     uc.addView(primaryBtn("下载并安装更新", v -> downloadUpdate()));
     uc.addView(secondaryBtn("夸克网盘下载更新（备用）",
         v -> openUrl(QUARK_UPDATE_URL)));
-    uc.addView(secondaryBtn("查看公开源码", v -> {
+    uc.addView(bodyText("本项目已开源（GPL-3.0），源码在 GitHub："
+        + "bei-reed/muse-phone-bridge，可自由查看、修改和分发，"
+        + "衍生作品须以相同许可开源。"));
+    uc.addView(secondaryBtn("GitHub 仓库（已开源，欢迎点 Star）", v -> {
       if (PUBLIC_REPO_URL.isEmpty()) toast("暂时打不开，请稍后再试");
       else openUrl(PUBLIC_REPO_URL);
     }));
@@ -2152,6 +2157,57 @@ public class MainActivity extends Activity {
     c.addView(primaryBtn("复制开通提示词并打开 Muse",
         v -> copyAndOpenMuse(prompt)));
     addGuide(c, "详情", detail);
+  }
+  static final String GEMINI_PROMPT =
+      "kind: gemini_api_cli_oneclick_setup\n"
+      + "owner_request: connect_gemini_api_cli_to_my_muse\n"
+      + "source_repo: https://github.com/google-gemini/gemini-api-cli\n"
+      + "steps:\n"
+      + "  step1_install_binary:\n"
+      + "    run: curl -fsSL https://raw.githubusercontent.com/google-gemini/gemini-api-cli/main/scripts/install.sh | bash\n"
+      + "    verify: gemini-api --help\n"
+      + "  step2_auth:\n"
+      + "    key_source: owner_gets_key_at https://aistudio.google.com/apikey\n"
+      + "    secret_handling: secure_vault_only_never_paste_key_in_chat\n"
+      + "    options: [gemini-api auth login, GEMINI_API_KEY_env_from_vault]\n"
+      + "  step3_install_official_skill:\n"
+      + "    source: https://github.com/google-gemini/gemini-skills (Apache-2.0)\n"
+      + "    run: npx skills add google-gemini/gemini-skills --skill gemini-api-cli\n"
+      + "    fallback: copy skills/gemini-api-cli folder from that repo into your skills dir\n"
+      + "    do_not_rewrite_skill_content: true\n"
+      + "  step4_verify_live:\n"
+      + "    run: gemini-api generate \"用一句话介绍你自己\"\n"
+      + "    report: version_and_generate_result_or_exact_blocker\n"
+      + "exit_anytime: true\n";
+
+  void buildGemini() {
+    header("Gemini 一键接入", "三步让 Muse 用上 Gemini。", true);
+    section("它能做什么");
+    LinearLayout c = card();
+    c.addView(bodyText("装好后 Muse 能调用 Gemini 生成文字、图片、视频和语音，"
+        + "也能分析文件。工具装在 Muse 那边，手机不用装东西。"));
+    section("三步开通");
+    LinearLayout s = card();
+    s.addView(tv("第 1 步 · 拿一把密钥", 17, C_ON, true));
+    s.addView(bodyText("点下面去 Google AI Studio 免费创建 API 密钥。"
+        + "密钥不要发到聊天里，下一步 Muse 会用安全方式向你要。"));
+    s.addView(secondaryBtn("去 AI Studio 拿密钥",
+        v -> openUrl("https://aistudio.google.com/apikey")));
+    s.addView(tv("第 2 步 · 复制提示词发给 Muse", 17, C_ON, true));
+    s.addView(bodyText("点下面复制并打开 Muse，粘贴发送。"
+        + "Muse 会自己下载安装工具、装好官方配套技能，"
+        + "需要密钥时会走安全保管方式向你要，不用粘贴到聊天。"));
+    s.addView(primaryBtn("复制一键接入提示词并打开 Muse",
+        v -> copyAndOpenMuse(GEMINI_PROMPT)));
+    s.addView(tv("第 3 步 · 等它验活回报", 17, C_ON, true));
+    s.addView(bodyText("Muse 装好后会真发一次生成测试，"
+        + "成功会告诉你；卡住也会说清卡在哪一步。"));
+    section("说明");
+    LinearLayout n = card();
+    n.addView(bullet("密钥只走安全保管，不进聊天记录"));
+    n.addView(bullet("部分模型需要付费密钥，免费档能用的 Muse 会先说明"));
+    n.addView(secondaryBtn("查看官方项目",
+        v -> openUrl("https://github.com/google-gemini/gemini-api-cli")));
   }
   void buildDiscover() {
     header("技能与连接器推荐", "桥生态五件套，复制提示词发给 Muse 就能开通。", true);
@@ -2176,6 +2232,10 @@ public class MainActivity extends Activity {
         "盯着一件事，有变化才出声。",
         "适合：等包裹、等回复、盯价格。\n五要素：时间、来源、通知条件、格式、停止条件。",
         "帮我守望一件事：先问我盯什么、看哪个来源、什么变化才通知我、用什么格式、什么时候停止。没变化保持安静，有变化再提醒。");
+    recCard("Gemini 一键接入",
+        "让 Muse 用上 Gemini 生成文字、图片、视频。",
+        "点开看三步：拿密钥、复制提示词、Muse 自动装好。",
+        GEMINI_PROMPT);
     section("说明");
     LinearLayout n = card();
     n.addView(bullet("推荐只是入口，开通前 Muse 会先说明"));

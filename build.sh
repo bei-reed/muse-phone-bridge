@@ -13,12 +13,12 @@ fi
 if grep -rniE '__PERSONAL_RELAY_HOST__' app/; then
   echo "GATE FAIL: retired built-in relay / personal account reference in app/" >&2; exit 1
 fi
-grep -q 'android:versionName=\"1.9.50\"' app/AndroidManifest.xml || {
-  echo "GATE FAIL: versionName is not 1.9.50" >&2; exit 1; }
-grep -q 'android:versionCode=\"240\"' app/AndroidManifest.xml || {
-  echo "GATE FAIL: versionCode is not 240" >&2; exit 1; }
-grep -q 'VERSION = "1.9.50"' app/src/com/musebridge/noroot/Caps.java || { echo "GATE FAIL: Caps.VERSION mismatch" >&2; exit 1; }
-grep -q "VERSION = '1.9.50'" tools/muse_client.mjs || { echo "GATE FAIL: client VERSION mismatch" >&2; exit 1; }
+grep -q 'android:versionName=\"1.9.51\"' app/AndroidManifest.xml || {
+  echo "GATE FAIL: versionName is not 1.9.51" >&2; exit 1; }
+grep -q 'android:versionCode=\"241\"' app/AndroidManifest.xml || {
+  echo "GATE FAIL: versionCode is not 241" >&2; exit 1; }
+grep -q 'VERSION = "1.9.51"' app/src/com/musebridge/noroot/Caps.java || { echo "GATE FAIL: Caps.VERSION mismatch" >&2; exit 1; }
+grep -q "VERSION = '1.9.51'" tools/muse_client.mjs || { echo "GATE FAIL: client VERSION mismatch" >&2; exit 1; }
 # User-copy gate (v1.9.31): internal/debug/bookkeeping wording must
 # not return to user-visible strings. Scope: every string literal in
 # MainActivity.java (all screens/toasts/dialogs), plus notification
@@ -88,8 +88,8 @@ grep -q 'adb-bootstrap' app/src/com/musebridge/noroot/Store.java || { echo "GATE
 for kw in user_service_status ui_auto_tree vd_create vd_finish sys_probe; do grep -rq "$kw" app/src/com/musebridge/noroot/ShizukuHelper.java || { echo "GATE FAIL: helper missing $kw" >&2; exit 1; }; grep -rq "$kw" tools/muse_client.mjs skill/muse-bridge-noroot/SKILL.md || { echo "GATE FAIL: client/skill missing $kw" >&2; exit 1; }; done
 grep -q 'helper-status' app/src/com/musebridge/noroot/Store.java || { echo "GATE FAIL: pairing prompt missing helper-status" >&2; exit 1; }
 grep -q 'Uri.parse(QUARK_UPDATE_URL)' app/src/com/musebridge/noroot/MainActivity.java || { echo "GATE FAIL: Quark fallback download missing" >&2; exit 1; }
-for kw in 'masterPaused' '连接总开关' '破冰访谈' '额度守卫' '守望模板' 'automation_add' 'device_name' 'AutomationEngine'; do grep -rq "$kw" app/src/ || { echo "GATE FAIL: v1.9.50 feature missing $kw" >&2; exit 1; }; done
-for kw in 'checkShizukuAlert' 'addDiagCard' '一键复制诊断信息' 'downloadAndInstall' 'githubLatestApk' 'renameClient' 'touchClient' 'copyAndOpenMuse' 'com.facebook.aura' '复制并打开 Muse' '下载并安装更新' '最后在线' '发现与模板' '文件快传' '技能与连接器推荐' 'fixedLocalName' 'frontGen'; do grep -rq "$kw" app/src/ || { echo "GATE FAIL: v1.9.50 feature missing $kw" >&2; exit 1; }; done
+for kw in 'masterPaused' '连接总开关' '破冰访谈' '额度守卫' '守望模板' 'automation_add' 'device_name' 'AutomationEngine' 'GEMINI_PROMPT' 'Gemini 一键接入' 'gemini-skills'; do grep -rq "$kw" app/src/ || { echo "GATE FAIL: v1.9.51 feature missing $kw" >&2; exit 1; }; done
+for kw in 'checkShizukuAlert' 'addDiagCard' '一键复制诊断信息' 'downloadAndInstall' 'githubLatestApk' 'renameClient' 'touchClient' 'copyAndOpenMuse' 'com.facebook.aura' '复制并打开 Muse' '下载并安装更新' '最后在线' '发现与模板' '文件快传' '技能与连接器推荐' 'fixedLocalName' 'frontGen'; do grep -rq "$kw" app/src/ || { echo "GATE FAIL: v1.9.51 feature missing $kw" >&2; exit 1; }; done
 if grep -rq 'qrBitmap' app/src/; then echo "GATE FAIL: QR pairing must stay removed" >&2; exit 1; fi
 if grep -rqE 'shizuku\.rikka\.app|market://details' app/src/; then echo "GATE FAIL: stale Shizuku download route remains" >&2; exit 1; fi
 # Rename gate: old project name must stay gone, no exceptions.
@@ -98,7 +98,7 @@ if grep -rniE 'zero.bridge|Zero Bridge' app/ tools/ docs/ skill/ README.md SECUR
 fi
 grep -q 'android:label="Muse Phone Bridge"' app/AndroidManifest.xml || {
   echo "GATE FAIL: app display name is not Muse Phone Bridge" >&2; exit 1; }
-# v1.9.50 cold-start / watermark / GPL / removed-feature gates.
+# v1.9.51 cold-start / watermark / GPL / removed-feature gates.
 if grep -rnE 'setup_preview|stage1_pairing_first|hash_verified_proceed|user_authorized_execution|auto_execute' app/src/ docs/ skill/ tools/muse_client.mjs; then
   echo "GATE FAIL: stale self-claimed authorization wording remains" >&2; exit 1; fi
 if grep -rnE '晨间简报|morning_brief' app/src/ docs/ skill/ README.md tools/muse_client.mjs; then
@@ -108,7 +108,7 @@ grep -q 'GNU GENERAL PUBLIC LICENSE' LICENSE || { echo "GATE FAIL: LICENSE is no
 if grep -rn 'Apache-2.0' LICENSE README.md relay/muse_relay.py relay/cloudflare-worker.js relay/deploy_own_cf.mjs; then
   echo "GATE FAIL: Apache-2.0 remains outside third-party notices" >&2; exit 1; fi
 for kw in '可以删除本 App' '状态总览' 'modeDetail' 'relayNoteDisplay' 'Cloudflare 怎么配' 'Tailscale 怎么配' '保存并检测'; do grep -rq "$kw" app/src/ || { echo "GATE FAIL: stable guide missing $kw" >&2; exit 1; }; done
-for kw in 'StableRelay' 'register' 'liveStableFrontUrls' 'pipeSockets' 'scheduleAlarms' 'fireTimeOnce' 'rotateToken' 'configJson' 'lanIp' 'notifications/' 'path_outside_sdcard' 'certFingerprint' 'MUSE_BRIDGE_CONFIG' 'file-pull' 'ServeoFallback.stop' 'masterPaused(c))return' 'setAutomationEnabled'; do grep -rq "$kw" app/src/ tools/muse_client.mjs || { echo "GATE FAIL: v1.9.50 audit fix missing $kw" >&2; exit 1; }; done
+for kw in 'StableRelay' 'register' 'liveStableFrontUrls' 'pipeSockets' 'scheduleAlarms' 'fireTimeOnce' 'rotateToken' 'configJson' 'lanIp' 'notifications/' 'path_outside_sdcard' 'certFingerprint' 'MUSE_BRIDGE_CONFIG' 'file-pull' 'ServeoFallback.stop' 'masterPaused(c))return' 'setAutomationEnabled'; do grep -rq "$kw" app/src/ tools/muse_client.mjs || { echo "GATE FAIL: v1.9.51 audit fix missing $kw" >&2; exit 1; }; done
 echo GATE_OK
 
 export JAVA_HOME=$(ls -d ~/workspace/tools/jdk-17* | head -1)

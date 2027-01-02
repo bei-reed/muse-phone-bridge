@@ -1,4 +1,4 @@
-# Muse Phone Bridge（三档）v1.9.50
+# Muse Phone Bridge（三档）v1.9.51
 
 让你的 Muse 连接这台手机：免 root 版、ADB 版、root 版三档
 集成在一个 App 里。选模式、生成配对提示词、整段发给 Muse，
@@ -76,6 +76,10 @@
 - 推荐页五件套：破冰访谈、触发词规则、定时循环、额度守卫、守望模板，一键复制。
 - 多设备：提示词带 device_name，status 返回 deviceName；每台手机单独配对、单独配置文件，按设备名选用。
 - 自动化：`node muse_client.mjs automation-list` / `automation-add --name 名字 --trigger notification|time --keyword 词 --package 包名 --hour 8 --minute 0 --action notify|open_app --text 提醒 --open-package 包名` / `automation-remove <id>`。通知与定时触发存手机本地执行，Muse 不在线也跑；总开关暂停时不触发。
+
+## v1.9.51 Gemini 一键接入
+
+发现与模板新增 Gemini 卡：三步拿 key（Secure Vault 不进聊天）、复制提示词 Muse 装 gemini-api-cli + 官方 gemini-skills 技能、generate 验活。完整版与免 root 版都带。
 
 ## v1.9.50 审计补真做
 - 稳定通道真接通：手机向你自己的 Cloudflare / Tailscale 中继注册房间（只送令牌哈希）并长轮询，通了才优先走；地址校验、状态真值在面板显示。旧部署需重新部署 relay（部署脚本与中继程序已带 register 接口）。
