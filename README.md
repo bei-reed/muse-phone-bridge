@@ -5,13 +5,13 @@
 **免 root 先上手：让 Muse 远程使用你的安卓手机。**
 **Start no-root: let Muse use your Android phone remotely.**
 
-零配置一键配对 · 已开源（GPL-3.0）· 当前版本 v1.9.50
-Zero-config one-tap pairing · Open source (GPL-3.0) · v1.9.50
+零配置一键配对 · 已开源（GPL-3.0）· 当前版本 v1.9.51
+Zero-config one-tap pairing · Open source (GPL-3.0) · v1.9.51
 
 [![Platform](https://img.shields.io/badge/platform-Android-3DDC84?logo=android&logoColor=white)](https://github.com/bei-reed/muse-phone-bridge)
 [![Modes](https://img.shields.io/badge/modes-No--root%20%7C%20ADB%20%7C%20Root-blue)](https://github.com/bei-reed/muse-phone-bridge)
 [![License](https://img.shields.io/badge/license-GPL--3.0-green)](https://www.gnu.org/licenses/gpl-3.0)
-[![Version](https://img.shields.io/badge/app-v1.9.50-orange)](https://github.com/bei-reed/muse-phone-bridge/releases)
+[![Version](https://img.shields.io/badge/app-v1.9.51-orange)](https://github.com/bei-reed/muse-phone-bridge/releases)
 
 [中文](#中文) · [English](#english) · [下载 / Download](https://github.com/bei-reed/muse-phone-bridge/releases) · [夸克网盘](https://pan.quark.cn/s/096c3035370d)
 
@@ -44,6 +44,7 @@ App 是大门：自动生成中继和一步配对提示词，你把提示词整�
 | **root 版** | 以上全部 + root shell 与完整桥模块 | 手机已 root 并授权本应用 |
 
 - **一个 Muse，掌控你所有安卓设备**——每台只需安装桥 App 配对一次，按设备名随时切换指挥，备用机、平板、家人手机都能管。
+- **Gemini 一键接入（v1.9.51）**——发现与模板新增 Gemini 卡：三步拿密钥（走 Secure Vault、不进聊天），复制提示词让 Muse 装官方 gemini-api-cli 与 gemini-skills 技能并验活。
 - **一键升档**——先免 root 上手，以后升 ADB/root 不用重新配对；由你选，不静默升权。
 - **ADB 档补满（v1.9.46）**——结构化操作代替只有裸 shell，一键配好权限（授权/无障碍/通知/电池白名单），Shizuku 后台助手常驻，不开无障碍也能读界面注入，App 内虚拟屏后台跑应用；能力状态逐项如实显示。
 - **中继自愈**——多条前门保活、自动检测切换，中继失效一键复制恢复提示词。
@@ -58,7 +59,7 @@ App 是大门：自动生成中继和一步配对提示词，你把提示词整�
 
 ### 下载与更新
 
-- **最新版 v1.9.50（GitHub）：** https://github.com/bei-reed/muse-phone-bridge/releases
+- **最新版 v1.9.51（GitHub）：** https://github.com/bei-reed/muse-phone-bridge/releases
 - **夸克网盘（国内推荐）：** https://pan.quark.cn/s/096c3035370d
 - 也可以在 App 首页点「检查更新」。
 
@@ -132,6 +133,7 @@ The app is the front door: it generates the relay and a one-step pairing prompt,
 | **Root** | Above + root shell and the full bridge module | Rooted phone, authorize this app |
 
 - **One Muse for all your Android devices** — install the bridge app and pair once per device, then switch by device name anytime: spare phones, tablets and family phones included.
+- **Gemini one-tap setup (v1.9.51)** — a new Gemini card under Discover & templates: get a key in three steps (via Secure Vault, never pasted in chat), then send one prompt and Muse installs the official gemini-api-cli and gemini-skills and verifies it live.
 - **One-tap upgrade** — start no-root, upgrade to ADB/root later without re-pairing; you choose, nothing is silently escalated.
 - **ADB tier, filled in (v1.9.46)** — structured ops instead of raw shell only, one-tap bootstrap (permissions, accessibility, notification access, battery whitelist), a resident Shizuku UserService helper, UiAutomation screen reading/injection without enabling accessibility, and an in-app virtual display. Capability status is reported truthfully per item.
 - **Self-healing relay** — multiple front doors, health checks, automatic switching, one-tap recovery prompt if a relay dies.
@@ -145,7 +147,7 @@ The app is the front door: it generates the relay and a one-step pairing prompt,
 
 ### Download & updates
 
-- **Latest release v1.9.50 (GitHub):** https://github.com/bei-reed/muse-phone-bridge/releases
+- **Latest release v1.9.51 (GitHub):** https://github.com/bei-reed/muse-phone-bridge/releases
 - **Quark Drive (recommended in China):** https://pan.quark.cn/s/096c3035370d
 - Or tap **Check for updates** in the app.
 
