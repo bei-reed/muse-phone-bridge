@@ -33,8 +33,6 @@ Zero-config one-tap pairing · Open source (GPL-3.0) · v1.9.50
 
 不用 root、不用部署服务器、不用注册账号。配对后 Muse 能读界面、点击、滑动、截图、感知通知；以后想升 ADB / root，不用重新配对。
 
-**一个 Muse 控制多台安卓设备**：每台设备装桥 App 单独配对，Muse 按设备名选用，想管哪台管哪台。
-
 ### 三种模式：免 root 先行
 
 App 是大门：自动生成中继和一步配对提示词，你把提示词整段发给 Muse，手机上核对六位码点允许，完成。不用部署服务器、不用注册账号、不用改配置文件。
@@ -45,6 +43,7 @@ App 是大门：自动生成中继和一步配对提示词，你把提示词整�
 | **ADB 版** | 以上全部 + 约 39 个结构化 ADB 操作：应用管理、设置、诊断、文件；一键配好权限；Shizuku 后台助手、不开无障碍读界面、App 内虚拟屏 | 运行 Shizuku 并授权本应用 |
 | **root 版** | 以上全部 + root shell 与完整桥模块 | 手机已 root 并授权本应用 |
 
+- **一个 Muse，掌控你所有安卓设备**——每台只需安装桥 App 配对一次，按设备名随时切换指挥，备用机、平板、家人手机都能管。
 - **一键升档**——先免 root 上手，以后升 ADB/root 不用重新配对；由你选，不静默升权。
 - **ADB 档补满（v1.9.46）**——结构化操作代替只有裸 shell，一键配好权限（授权/无障碍/通知/电池白名单），Shizuku 后台助手常驻，不开无障碍也能读界面注入，App 内虚拟屏后台跑应用；能力状态逐项如实显示。
 - **中继自愈**——多条前门保活、自动检测切换，中继失效一键复制恢复提示词。
@@ -122,8 +121,6 @@ GPL-3.0。自由使用、修改和分发；衍生作品须以相同许可开源�
 
 No root, no servers, no accounts. After pairing Muse can read the screen, tap, swipe, screenshot and sense notifications; upgrade to ADB / root later without re-pairing.
 
-**One Muse, many Android devices**: install the bridge app on each device and pair separately; Muse picks devices by name.
-
 ### Three modes: start no-root
 
 The app is the front door: it generates the relay and a one-step pairing prompt, you send the prompt to your Muse, confirm the six-digit code on the phone, done. No servers, no accounts, no config files.
@@ -134,6 +131,7 @@ The app is the front door: it generates the relay and a one-step pairing prompt,
 | **ADB** | Above + structured ADB ops (~39): app management, settings, diagnostics, files; one-tap bootstrap; Shizuku UserService helper, UiAutomation without accessibility, in-app virtual display | Shizuku running + authorize this app |
 | **Root** | Above + root shell and the full bridge module | Rooted phone, authorize this app |
 
+- **One Muse for all your Android devices** — install the bridge app and pair once per device, then switch by device name anytime: spare phones, tablets and family phones included.
 - **One-tap upgrade** — start no-root, upgrade to ADB/root later without re-pairing; you choose, nothing is silently escalated.
 - **ADB tier, filled in (v1.9.46)** — structured ops instead of raw shell only, one-tap bootstrap (permissions, accessibility, notification access, battery whitelist), a resident Shizuku UserService helper, UiAutomation screen reading/injection without enabling accessibility, and an in-app virtual display. Capability status is reported truthfully per item.
 - **Self-healing relay** — multiple front doors, health checks, automatic switching, one-tap recovery prompt if a relay dies.
