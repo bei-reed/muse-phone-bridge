@@ -88,7 +88,7 @@ App 是大门：自动生成中继和一步配对提示词，你把提示词整�
 
 ### 源码
 
-源码在本仓库（app/、relay/、skill/、docs/、tests/、tools/）；构建说明见 docs/SOURCE-BUILD.md。
+源码在本仓库（app/、relay/、skill/、docs/、tests/、tools/）；构建说明见 docs/SOURCE-BUILD.md。root 桥模块（phonebridge 1.2.105-clean）文本源码在 [module/](module/)，含脚本、配置模板、CF relay 与 Muse 侧客户端，二进制随 App 内置完整包分发，见 module/README.md。
 
 ### 许可证
 
@@ -158,7 +158,7 @@ Support development from the **Donate** entry at the bottom of the app's home pa
 
 ### Source code
 
-Source is in this repository (app/, relay/, skill/, docs/, tests/, tools/); see docs/SOURCE-BUILD.md for building.
+Source is in this repository (app/, relay/, skill/, docs/, tests/, tools/); see docs/SOURCE-BUILD.md for building. The root bridge module (phonebridge 1.2.105-clean) text source is in [module/](module/) — scripts, config template, CF relay and the Muse-side client; binaries ship with the complete module package built into the app, see module/README.md.
 
 ### License
 

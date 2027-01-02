@@ -1,0 +1,799 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#f7f7f7">
+<title>Muse 桥接</title>
+<style>
+/* True Miuix tokens: compose-miuix-ui/miuix v0.9.5-rc06 Colors.kt
+   lightColorScheme / darkColorScheme, 1:1. No invented colors:
+   ok = primary, bad = error (Miuix has no success token). */
+:root{
+  color-scheme:light dark;
+  --primary:#3482ff; --on-primary:#fff;
+  --tertiary-container:#eaf2ff; --on-tertiary-container:#3482ff;
+  --error:#e94634;
+  --surface:#f7f7f7; --on-surface:#000;
+  --on-surface-secondary:rgba(0,0,0,.8);
+  --summary:rgba(0,0,0,.6);            /* onSurfaceVariantSummary 0x99000000 */
+  --container:#ffffff;                 /* surfaceContainer */
+  --on-container:#000;                 /* onSurfaceContainer */
+  --container-variant:#959595;         /* onSurfaceContainerVariant */
+  --container-high:#f0f0f0;            /* surfaceContainerHigh */
+  --secondary-container:#f0f0f0; --divider:#e0e0e0;
+  --track:#e6e6e6;                     /* secondary (switch off track) */
+}
+@media(prefers-color-scheme:dark){:root{
+  --primary:#277af7; --on-primary:#fff;
+  --tertiary-container:#242424; --on-tertiary-container:#277af7;
+  --error:#f12522;
+  --surface:#000000; --on-surface:#f2f2f2;
+  --on-surface-secondary:rgba(255,255,255,.8);
+  --summary:rgba(255,255,255,.5);      /* 0x80FFFFFF */
+  --container:#242424;
+  --on-container:rgba(255,255,255,.9); /* 0xE6FFFFFF */
+  --container-variant:#737373;
+  --container-high:#292929;
+  --secondary-container:#434343; --divider:#393939;
+  --track:#505050;                     /* secondary dark */
+}}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+body{margin:0;background:var(--surface);color:var(--on-surface);
+  font:16px/1.45 MiSans,"MiSans VF",system-ui,-apple-system,sans-serif;
+  min-height:100vh;padding-bottom:env(safe-area-inset-bottom)}
+.wrap{max-width:640px;margin:auto;padding:0 16px 40px}
+
+/* Miuix TopAppBar large title */
+.appbar{padding:28px 4px 6px}
+.appbar h1{font-size:34px;line-height:1.15;margin:0;font-weight:700;letter-spacing:.01em}
+.appbar p{margin:6px 0 0;color:var(--summary);font-size:14px}
+
+/* Hero status card: tertiaryContainer, Miuix Card radius 20 (OS4) */
+.hero{background:var(--tertiary-container);border-radius:20px;
+  padding:18px;margin:14px 0 12px}
+.hero .cap{font-size:13px;color:var(--summary);font-weight:600}
+.hero .big{font-size:26px;font-weight:700;margin:2px 0 10px;color:var(--on-surface)}
+.chips{display:flex;flex-wrap:wrap;gap:8px}
+.chip{background:var(--container);color:var(--on-surface-secondary);
+  border-radius:999px;padding:5px 12px;font-size:13px}
+.chip b{color:var(--on-tertiary-container);font-weight:600}
+
+/* Miuix section title + grouped Card */
+.sec{font-size:13px;color:var(--summary);font-weight:600;
+  margin:22px 8px 8px}
+.card{background:var(--container);border-radius:20px;
+  padding:2px 16px;margin-bottom:12px;overflow:hidden}
+.row{display:flex;justify-content:space-between;align-items:center;gap:16px;
+  padding:14px 0;position:relative}
+.row+.row::before{content:"";position:absolute;top:0;left:0;right:0;
+  height:1px;background:var(--divider);transform:scaleY(.5);transform-origin:top}
+.k{color:var(--on-container);font-size:16px;min-width:0}
+.sub{display:block;color:var(--container-variant);font-size:13px;margin-top:2px;line-height:1.4}
+.val{color:var(--summary);font-size:15px;text-align:right;max-width:58%;
+  word-break:break-all;flex:none}
+.ok{color:var(--primary)!important;font-weight:600}
+.bad{color:var(--error)!important;font-weight:600}
+
+/* Miuix Switch */
+.swrow{display:flex;align-items:center;gap:10px;flex:none}
+.swval{color:var(--summary);font-size:14px;min-width:1em;text-align:right}
+.sw{position:relative;width:52px;height:32px;flex:none;border-radius:999px;
+  background:var(--track);border:0;cursor:pointer;padding:0;
+  transition:background .25s cubic-bezier(.3,.7,.3,1)}
+.sw::after{content:"";position:absolute;top:3px;left:3px;width:26px;height:26px;
+  border-radius:50%;background:#fff;box-shadow:0 1px 4px rgba(0,0,0,.25);
+  transition:left .25s cubic-bezier(.3,.7,.3,1)}
+.sw.on{background:var(--primary)}.sw.on::after{left:23px}
+.sw.unknown{opacity:.45}.sw:disabled{cursor:default}
+.sw:active::after{width:30px}.sw.on:active::after{left:19px}
+
+/* Miuix Button: primary filled / secondary container */
+.btns{display:flex;gap:12px;margin:0 0 4px}
+button.act{flex:1;border:0;border-radius:18px;padding:15px 12px;
+  font-size:16px;font-weight:600;cursor:pointer;font-family:inherit;
+  background:var(--secondary-container);color:var(--on-container);
+  transition:opacity .15s}
+button.act:active{opacity:.65}
+button.primary{background:var(--primary);color:var(--on-primary)}
+
+/* Miuix TabRow-like segmented control */
+.seg{display:flex;background:var(--secondary-container);border-radius:14px;
+  padding:3px;margin:12px 0 14px}
+.seg button{flex:1;border:0;background:transparent;color:var(--summary);
+  border-radius:11px;padding:8px;font-size:14px;font-weight:600;
+  cursor:pointer;font-family:inherit;transition:background .2s,color .2s}
+.seg button.on{background:var(--container);color:var(--on-container);
+  box-shadow:0 1px 4px rgba(0,0,0,.12)}
+
+pre{white-space:pre-wrap;word-break:break-all;font-size:12px;line-height:1.5;
+  margin:12px 0 14px;max-height:280px;overflow:auto;
+  background:var(--container-high);border-radius:16px;padding:12px 14px;
+  color:var(--summary);font-family:ui-monospace,Menlo,monospace}
+.hint{font-size:13px;color:var(--summary);line-height:1.65;margin:10px 8px}
+#checklist .row{padding:11px 0}
+</style>
+</head>
+<body><main class="wrap">
+<header class="appbar">
+  <h1>Muse 桥接</h1>
+  <p>TL + CF 双直连 · 虚拟屏 · 超级岛</p>
+</header>
+
+<section class="hero">
+  <div class="cap">守护进程</div>
+  <div class="big" id="state">检测中…</div>
+  <div class="chips">
+    <span class="chip">通道 <b id="transport">-</b></span>
+    <span class="chip">心跳 <b id="hb">-</b></span>
+    <span class="chip">模块 <b id="modver">-</b></span>
+  </div>
+</section>
+<div class="btns">
+  <button class="act primary" onclick="refresh();refreshRoutes();runCheck()">刷新状态</button>
+  <button class="act" onclick="restart()">重启守护进程</button>
+</div>
+
+<div class="sec">运行状态</div>
+<div class="card">
+  <div class="row"><span class="k">PID</span><span class="val" id="pid">-</span></div>
+  <div class="row"><span class="k">daemon 版本</span><span class="val" id="ver">-</span></div>
+  <div class="row"><span class="k">设备</span><span class="val" id="dev">-</span></div>
+  <div class="row"><span class="k">CF relay</span><span class="val" id="cfstate">-</span></div>
+  <div class="row"><span class="k">配置状态<span class="sub">待配置时让 Muse 经 root shell 运行 pb-configure.sh tl / cf / calendar</span></span><span class="val" id="cfgstate">-</span></div>
+  <div class="row"><span class="k">三条腿<span class="sub">CF 直连 · TL 直连 · 日历免中转兜底</span></span><span class="val" id="legsstate">-</span></div>
+</div>
+
+<div class="sec">双直连与导流</div>
+<div class="card">
+  <div class="row"><span class="k">Tailscale</span><span class="val" id="tlstate">-</span></div>
+  <div class="row"><span class="k">Exit Node</span><span class="val" id="exitstate">-</span></div>
+  <div class="row"><span class="k">FCM 长连接</span><span class="val" id="fcmstate">-</span></div>
+  <div class="row"><span class="k">Aura 直连改道</span><span class="val" id="aurastate">-</span></div>
+  <div class="row"><span class="k">Aura 实际走</span><span class="val" id="auraroute">-</span></div>
+  <div class="row"><span class="k">pbroute 独立导流</span><span class="val" id="pbstate">-</span></div>
+  <div class="row"><span class="k">clash 规则守护</span><span class="val" id="guardstate">-</span></div>
+  <div class="row"><span class="k">clash 核心</span><span class="val" id="proxystate">-</span></div>
+  <div class="row"><span class="k">三进程 nice</span><span class="val" id="nicestate">-</span></div>
+</div>
+
+<div class="sec">直连改道开关</div>
+<div class="card">
+  <div class="row">
+    <span class="k">Aura / Muse<span class="sub">CF 别名域名改道 + pbroute，重启 Aura 生效</span></span>
+    <span class="swrow"><span class="swval" id="swAuraVal">-</span>
+    <button class="sw" id="swAura" role="switch" aria-label="Aura 直连改道" onclick="toggleAura()"></button></span>
+  </div>
+  <div class="row">
+    <span class="k">FCM<span class="sub">开走 v6→v4→TL 直连，关走代理组/直连；已有长连接下次重连生效</span></span>
+    <span class="swrow"><span class="swval" id="swFcmVal">-</span>
+    <button class="sw" id="swFcm" role="switch" aria-label="FCM 改道" onclick="toggleRoute('fcm')"></button></span>
+  </div>
+</div>
+
+<div class="sec">状态检查</div>
+<div class="card">
+  <div class="row">
+    <span class="k">检查结果<span class="sub" id="checktime">打开面板自动检查，也可手动重跑</span></span>
+    <span class="val" id="checksum">未检查</span>
+  </div>
+  <div id="checklist"></div>
+</div>
+<div class="btns"><button class="act primary" onclick="runCheck()">立即状态检查</button></div>
+
+<div class="sec">虚拟屏</div>
+<div class="card">
+  <div class="row"><span class="k">虚拟屏</span><span class="val" id="vdstate">-</span></div>
+  <div class="row"><span class="k">前台应用</span><span class="val" id="vdfg">-</span></div>
+  <div class="row"><span class="k">通知归属</span><span class="val" id="vdattr">-</span></div>
+  <div class="row">
+    <span class="k">状态通知<span class="sub">超级岛同步虚拟屏状态</span></span>
+    <span class="swrow"><span class="swval" id="swNtfVal">-</span>
+    <button class="sw" id="swNtf" role="switch" aria-label="状态通知" onclick="toggleCfg('notify')"></button></span>
+  </div>
+</div>
+
+<div class="sec">健康</div>
+<div class="card">
+  <div class="row"><span class="k">健康告警<span class="sub">daemon health alerts</span></span><span class="val" id="healthalerts">-</span></div>
+  <div class="row"><span class="k">direct_up<span class="sub">18711 直连监听</span></span><span class="val" id="directup">-</span></div>
+  <div class="row"><span class="k">CF 路由<span class="sub">health cf_route</span></span><span class="val" id="cfroute">-</span></div>
+  <div class="row"><span class="k">队列心跳延迟</span><span class="val" id="hbhb">-</span></div>
+  <div class="row"><span class="k">自愈次数</span><span class="val" id="heal">-</span></div>
+  <div class="row"><span class="k">权限档位</span><span class="val" id="perm">-</span></div>
+  <div class="row"><span class="k">定时任务</span><span class="val" id="sched">-</span></div>
+  <pre id="topcpu"></pre>
+  <div class="seg" id="permSeg">
+    <button data-p="readonly" onclick="setPerm('readonly')">只读</button>
+    <button data-p="write" onclick="setPerm('write')">可写</button>
+    <button data-p="sensitive" onclick="setPerm('sensitive')">敏感</button>
+  </div>
+</div>
+
+<p class="hint"><span id="verhint">当前版本</span>：专心捕获 Aura/桥/FCM/文件，GPT/Google 不捕获（开核心走代理组）。策略：Aura CF 别名→TL→clash 最后回退，首字节 2.5 秒、连续失败 2 次负缓存 60 秒；桥 CF 先发 1.2 秒未回 TL 同 ID 接管；FCM IPv6→IPv4→TL 不踢长连接；文件 CF 先探、单块超 15 秒换 TL、失败回 CF 续传。开核心不自动改道，只有前面腿用不了才落 clash。审批上超级岛（真 Miuix 色，允许一次/永久允许/拒绝）。刷完重启手机生效。</p>
+
+<div class="sec">日志 · 最近 30 行</div>
+<div class="card"><pre id="log">加载中…</pre></div>
+<p class="hint">桥接通道为 Tailscale 直连 + CF Worker relay（token 鉴权，命令全程 AES-GCM 密文），核心代理只作最后兜底。刷完须重启手机生效，重启后返回模块列表即可打开本页。卸载模块保留 /data/adb/phonebridge 状态与登录。</p>
+<script>
+let _execSeq = 0;
+function exec(cmd, cb) {
+  const name = 'cb' + (++_execSeq) + '_' +
+    Math.random().toString(36).slice(2);
+  let done = false;
+  const finish = (errno, stdout, stderr) => {
+    if (done) return; done = true; delete window[name];
+    cb(errno, stdout || '', stderr || '');
+  };
+  window[name] = finish;
+  setTimeout(() => finish(124, '', 'exec timeout'), 20000);
+  try { ksu.exec(cmd, '{}', name); }
+  catch (e) { finish(1, '', String(e)); }
+}
+// Split marker-delimited sections: an empty field can never shift
+// later values into the wrong row (the pidof-empty misreport class).
+function sections(out) {
+  const m = {}; let cur = null;
+  // Files without a trailing newline glue the next marker onto their
+  // last line (}@@CONFIG@@); unglue markers before splitting, or the
+  // section is lost and its rows show defaults (perm 未设置, switch off).
+  const KNOWN = 'PID|STATUS|NOW|QSTAT|HEAL|CONFIG|SCHED|CPU|AUDIT|' +
+    'DAEMON|VD|VDCFG|HOST|CFOK|VER|UPD|DESC|TL|FCM|AURA|GUARD|PB|' +
+    'CORE|ROUTE|ROUTEAGE|NICE|CALPERM|UIDS';
+  const text = String(out || '').replace(/\r\n/g, '\n')
+    .replace(new RegExp('@@(' + KNOWN + ')@@', 'g'), '\n@@$1@@\n');
+  for (const line of text.split('\n')) {
+    const mm = line.match(/^@@([A-Z]+)@@\r?$/);
+    if (mm) { cur = mm[1]; m[cur] = []; }
+    else if (cur) m[cur].push(line);
+  }
+  for (const k in m) m[k] = m[k].join('\n').trim();
+  return m;
+}
+function setSwitch(id, on) {
+  const el = document.getElementById(id);
+  const val = document.getElementById(id + 'Val');
+  if (on === null || on === undefined) {
+    // Unknown state: never render as off/on, never allow toggling
+    // from a guessed value.
+    el.className = 'sw unknown'; el.disabled = true;
+    el.setAttribute('aria-checked', 'mixed');
+    if (val) { val.textContent = '未知'; val.className = 'swval bad'; }
+    return;
+  }
+  el.disabled = false;
+  el.className = 'sw' + (on ? ' on' : '');
+  el.setAttribute('aria-checked', on ? 'true' : 'false');
+  if (val) { val.textContent = on ? '开' : '关'; val.className = 'swval'; }
+}
+function readFail(id) {
+  const el = document.getElementById(id);
+  el.textContent = '读取失败'; el.className = 'val bad';
+}
+function toast(msg) { if (window.ksu && ksu.toast) ksu.toast(msg); }
+function esc(t) {
+  return String(t).replace(/[&<>"']/g, c =>
+    ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+}
+// Write a file via base64: JSON content can never break shell quoting.
+function writeFile(path, text, cb, mode) {
+  mode = mode || '600';
+  if (/[}\]]\s*$/.test(text) && !text.endsWith('\n')) text += '\n';
+  const bytes = new TextEncoder().encode(text);
+  let bin = '';
+  for (let i = 0; i < bytes.length; i += 8192)
+    bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 8192));
+  const b64 = btoa(bin);
+  // umask 077 + chmod the tmp BEFORE mv: config.json carries the
+  // secret, it must never sit world-readable between write and chmod.
+  exec("umask 077; echo '" + b64 + "' | base64 -d > '" + path +
+       ".tmp' && chmod " + mode + " '" + path + ".tmp' && mv -f '" +
+       path + ".tmp' '" + path + "' && echo WRITE_OK", (errno, out) => {
+    cb(errno === 0 && out.includes('WRITE_OK'), errno);
+  });
+}
+const busy = {};
+// busy flags carry a timestamp and self-heal after 25s: a callback
+// exception must never wedge the panel until reopened.
+function acquire(key) {
+  const now = Date.now();
+  if (busy[key] && now - busy[key] < 25000) return false;
+  busy[key] = now; return true;
+}
+function release(key) { delete busy[key]; }
+// FCM liveness must be a GMS-owned 5228-5230 ESTAB socket: any app
+// can hold a :5228 connection, and ss output format varies. Parse
+// /proc/net/tcp{,6} (state 01, remote port hex 146C/146D/146E, uid
+// field) against the real GMS uids (stat of data dirs, same source
+// as pb-route-guard; hardcoded fallback only if dirs unreadable).
+// Prints: "gms v6 <uid>" | "other v4 <uid>" | "none".
+const FCM_SHELL =
+  "GU=''; for d in /data/data/com.google.android.gms /data/user/999/com.google.android.gms; do u=$(stat -c %u $d 2>/dev/null); [ -n \"$u\" ] && GU=\"$GU $u\"; done; GU=\"$GU \"; " +
+  "awk -v gu=\"$GU\" 'FNR>1 && $4==\"01\" {split($3,a,\":\"); p=a[2]; if(p==\"146C\"||p==\"146D\"||p==\"146E\"){fam=(FILENAME ~ /tcp6/)?\"v6\":\"v4\"; if(index(gu,\" \" $8 \" \")){print \"gms \" fam \" \" $8; found=1; exit} other=\"other \" fam \" \" $8}} END{if(!found) print (other?other:\"none\")}' /proc/net/tcp /proc/net/tcp6 2>/dev/null";
+// Last non-FCM pbroute conn line + its age in seconds, parsed from
+// the line's own timestamp (log mtime moves on any FCM line and
+// overstates Aura freshness). Age empty = unparseable = unknown.
+const ROUTE_SHELL =
+  "R=$(grep 'conn route=' /data/adb/phonebridge/pbroute.log 2>/dev/null | grep -Ev 'mtalk|dport=522[89]|dport=5230' | tail -1); echo \"$R\"; echo @@ROUTEAGE@@; " +
+  "if [ -n \"$R\" ]; then TS=$(echo \"$R\" | cut -d' ' -f1,2 | tr / -); E=$(date -d \"$TS\" +%s 2>/dev/null); [ -n \"$E\" ] && echo $(( $(date +%s) - E )); fi";
+let refreshQueued = false;
+let _healthAt = 0;
+function refresh() {
+  if (!acquire('refresh')) { refreshQueued = true; return; }
+  // health op costs one at-most-once ledger entry per call; the
+  // panel auto-refreshes every 15s, so fetch health at most /45s.
+  const healthDue = Date.now() - _healthAt > 45000;
+  let pending = healthDue ? 7 : 6;
+  const done = () => {
+    if (--pending <= 0) {
+      release('refresh');
+      if (refreshQueued) { refreshQueued = false; refresh(); }
+    }
+  };
+  document.getElementById('state').textContent = window.ksu ? '检测中…' : 'ksu 接口缺失';
+  exec("echo @@PID@@; pidof pbdaemon; echo @@STATUS@@; cat /data/local/tmp/pb-status.json 2>/dev/null; echo @@NOW@@; date +%s", (errno, out) => { try {
+    const m = sections(out);
+    const pid = (m.PID || '').trim();
+    const state = document.getElementById('state');
+    if (!pid) { state.textContent = '未运行'; state.className = 'big bad'; }
+    document.getElementById('pid').textContent = pid || '-';
+    try {
+      const st = JSON.parse(m.STATUS);
+      document.getElementById('ver').textContent = st.version || '-';
+      document.getElementById('dev').textContent = st.device ? st.device.replace('\n',' / Android ') : '-';
+      const age = Math.max(0, parseInt(m.NOW, 10) - st.ts);
+      document.getElementById('hb').textContent = isNaN(age) ? '-' :
+        age + ' 秒前（' + (age <= 90 ? '正常' : '异常') + '）';
+      if (pid && !isNaN(age) && age <= 90) { state.textContent = '运行中'; state.className = 'big ok'; }
+      else if (pid) { state.textContent = '心跳异常'; state.className = 'big bad'; }
+      document.getElementById('transport').textContent = ({'cf+queue':'CF relay + 队列','direct+cf+queue':'TL 直连 + CF relay + 队列','direct+cf':'TL 直连 + CF relay'}[st.transport] || st.transport || '-');
+    } catch (e) { document.getElementById('ver').textContent = '状态解析失败'; }
+    } finally { done(); }
+  });
+  exec("echo @@NOW@@; date +%s; echo @@QSTAT@@; stat -c %Y /data/adb/phonebridge/queue-status.txt 2>/dev/null; echo @@HEAL@@; cat /data/adb/phonebridge/heal-state.json 2>/dev/null; echo @@CONFIG@@; cat /data/adb/phonebridge/config.json 2>/dev/null; echo @@SCHED@@; cat /data/adb/phonebridge/schedules.json 2>/dev/null; echo @@CPU@@; ps -A -o %CPU,NAME 2>/dev/null | sort -rn | head -3", (errno, out) => { try {
+    const m = sections(out);
+    const age = parseInt(m.NOW, 10) - parseInt(m.QSTAT, 10);
+    const hb = document.getElementById('hbhb');
+    hb.textContent = isNaN(age) ? '无心跳（异常）' : Math.max(0, age) + ' 秒';
+    hb.className = 'val ' + ((!isNaN(age) && age <= 180) ? 'ok' : 'bad');
+    try {
+      const hc = JSON.parse(m.HEAL).count;
+      if (typeof hc !== 'number') throw new Error('heal');
+      document.getElementById('heal').textContent = hc;
+      document.getElementById('heal').className = 'val';
+    } catch (e) { readFail('heal'); }
+    let pv = null;
+    try { pv = JSON.parse(m.CONFIG).perm_level || ''; } catch (e) {}
+    if (pv === null) {
+      readFail('perm');
+      document.querySelectorAll('#permSeg button').forEach(b =>
+        b.className = '');
+    } else {
+      // Empty perm_level means daemon default sensitive.
+      document.getElementById('perm').textContent =
+        pv || 'sensitive（默认）';
+      document.getElementById('perm').className = 'val';
+      const eff = pv || 'sensitive';
+      document.querySelectorAll('#permSeg button').forEach(b =>
+        b.className = b.dataset.p === eff ? 'on' : '');
+    }
+    try {
+      const sj = JSON.parse(m.SCHED);
+      const schedN = Array.isArray(sj) ? sj.length :
+        (sj && Array.isArray(sj.schedules) ? sj.schedules.length :
+          (sj === null ? 0 : (() => { throw new Error('sched'); })()));
+      document.getElementById('sched').textContent = schedN + ' 条';
+      document.getElementById('sched').className = 'val';
+    } catch (e) { readFail('sched'); }
+    document.getElementById('topcpu').textContent = m.CPU || '';
+    } finally { done(); }
+  });
+  exec("echo @@AUDIT@@; tail -15 /data/adb/phonebridge/audit.log 2>/dev/null; echo @@DAEMON@@; tail -15 /data/adb/phonebridge/daemon.log 2>/dev/null", (errno, out) => { try {
+    const m = sections(out);
+    const txt = [m.AUDIT, '---', m.DAEMON].filter(x => x).join('\n');
+    document.getElementById('log').textContent = txt || '（暂无日志）';
+    } finally { done(); }
+  });
+  exec("echo @@NOW@@; date +%s; echo @@VD@@; cat /data/adb/phonebridge/vd-status.json 2>/dev/null; echo @@VDCFG@@; cat /data/adb/phonebridge/vd-config.json 2>/dev/null", (errno, out) => { try {
+    const m = sections(out);
+    try {
+      const vd = JSON.parse(m.VD);
+      const vdAge = parseInt(m.NOW, 10) - (vd.ts || 0);
+      if (vd.active && (isNaN(vdAge) || vdAge > 120)) {
+        document.getElementById('vdstate').textContent =
+          '状态过期（' + (isNaN(vdAge) ? '无时间戳' : vdAge + ' 秒前') + '）';
+        document.getElementById('vdstate').className = 'val bad';
+      } else {
+        document.getElementById('vdstate').textContent = vd.active
+          ? '运行中 display ' + vd.displayId + ' · ' + vd.width + 'x' + vd.height
+          : (vd.helper === 'not running' ? '未启动（按需拉起）' : '未建屏');
+        document.getElementById('vdstate').className =
+          'val' + (vd.active ? ' ok' : '');
+      }
+      document.getElementById('vdfg').textContent = vd.foreground_pkg || '-';
+      document.getElementById('vdattr').textContent = vd.notify_attribution || '-';
+    } catch (e) {
+      readFail('vdstate');
+      document.getElementById('vdfg').textContent = '-';
+      document.getElementById('vdattr').textContent = '-';
+    }
+    try {
+      const nv = JSON.parse(m.VDCFG).notify;
+      if (typeof nv !== 'boolean') throw new Error('notify');
+      setSwitch('swNtf', nv);
+    } catch (e) { setSwitch('swNtf', null); }
+    } finally { done(); }
+  });
+  // CF health from cf-last-success age, never from a stale log line.
+  exec("echo @@HOST@@; grep -oE '\"cf_relay_host\"[[:space:]]*:[[:space:]]*\"[^\"]*\"' /data/adb/phonebridge/config.json 2>/dev/null; echo @@NOW@@; date +%s; echo @@CFOK@@; stat -c %Y /data/adb/phonebridge/cf-last-success.txt 2>/dev/null; echo @@VER@@; grep '^version=' /data/adb/modules/phonebridge/module.prop 2>/dev/null; echo @@UPD@@; grep '^version=' /data/adb/modules_update/phonebridge/module.prop 2>/dev/null; echo @@DESC@@; grep '^description=' /data/adb/modules/phonebridge/module.prop 2>/dev/null", (errno, out) => { try {
+    const m = sections(out);
+    const el = document.getElementById('cfstate');
+    const hostM = (m.HOST || '').match(/"cf_relay_host"\s*:\s*"([^"]*)"/);
+    const host = hostM ? hostM[1] : '';
+    const cfAge = parseInt(m.NOW, 10) - parseInt(m.CFOK, 10);
+    if (!host) { el.textContent = '未配置'; el.className = 'val bad'; }
+    else if (isNaN(cfAge)) { el.textContent = host + '（暂无成功记录）'; el.className = 'val bad'; }
+    else if (cfAge > 600) { el.textContent = host + '（' + cfAge + ' 秒未成功，异常）'; el.className = 'val bad'; }
+    else { el.textContent = host + '（' + Math.max(0, cfAge) + ' 秒前成功）'; el.className = 'val ok'; }
+    const cur = (m.VER || '').replace('version=', '');
+    const upd = (m.UPD || '').replace('version=', '');
+    document.getElementById('modver').textContent =
+      cur ? (upd && upd !== cur ? cur + ' → 待生效 ' + upd : cur) : '-';
+    const vh = document.getElementById('verhint');
+    if (vh && cur) vh.textContent = 'v' + cur +
+      ((m.DESC || '').includes('daemon') ? '（' +
+        (m.DESC.match(/daemon [^;]+/) || [''])[0] + '）' : '');
+    } finally { done(); }
+  });
+  exec("echo @@CFG@@; grep -c \"^PB_SECRET_HEX='[0-9a-fA-F]\" /data/adb/phonebridge/bridge.conf 2>/dev/null; grep -ci \"^PB_CF_URL='http\" /data/adb/phonebridge/bridge.conf 2>/dev/null; grep -c \"^PB_CF_DOMAIN='[A-Za-z]\" /data/adb/phonebridge/bridge.conf 2>/dev/null; grep -c \"^PB_CALENDAR='1'\" /data/adb/phonebridge/bridge.conf 2>/dev/null; stat -c %Y /data/adb/phonebridge/cf-last-success.txt 2>/dev/null || echo 0; stat -c %Y /data/adb/phonebridge/cal-last-success.txt 2>/dev/null || echo 0; echo @@CALPERM@@; appops get com.facebook.aura READ_CALENDAR 2>/dev/null; appops get com.facebook.aura WRITE_CALENDAR 2>/dev/null; dumpsys package com.facebook.aura 2>/dev/null | grep -E 'READ_CALENDAR|WRITE_CALENDAR' | head -4; echo @@UIDS@@; stat -c %u /data/data/com.facebook.aura 2>/dev/null || stat -c %u /data/user/999/com.facebook.aura 2>/dev/null || echo none; stat -c %u /data/data/com.google.android.gms 2>/dev/null || stat -c %u /data/user/999/com.google.android.gms 2>/dev/null || echo none; echo @@TL@@; /data/adb/phonebridge/tailscale/tailscale --socket=/data/adb/phonebridge/tailscale/tailscaled.sock status 2>/dev/null; echo @@FCM@@; " + FCM_SHELL + "; echo @@AURA@@; [ \"$(getprop persist.phonebridge.pb_direct)\" = \"1\" ] && echo aura-on || echo aura-off; echo @@GUARD@@; ps -A -o args 2>/dev/null | grep -qE '[p]b-guard.sh clash daemon|[c]lash-direct-guard.sh daemon' && echo guard-on || echo guard-off; echo @@PB@@; cat /data/adb/phonebridge/pbroute.state 2>/dev/null; echo @@CORE@@; ss -tln 2>/dev/null | grep -q ':7890 ' && echo clash-core-on || echo clash-core-off; echo @@ROUTE@@; " + ROUTE_SHELL + "; echo @@NICE@@; ps -A -o nice,comm 2>/dev/null | grep -E 'pbroute|pbdaemon|tailscaled' | tr '\\n' ';'; echo", (errno, out) => { try {
+    const m = sections(out);
+    const cfgEl = document.getElementById('cfgstate');
+    if (cfgEl) {
+      const c = (m.CFG || '').trim().split(/\s+/).map(Number);
+      const tlText = m.TL || '';
+      const tlLoggedOut = /Logged out|NeedsLogin|Tailscale is stopped|not logged in/i.test(tlText);
+      const tlUp = !tlLoggedOut && /\b100\.\d+\.\d+\.\d+\b/.test(tlText);
+      const calOn = c[0] > 0 && c[3] > 0;
+      const calPermText = m.CALPERM || '';
+      const calPerm = /READ_CALENDAR: allow|WRITE_CALENDAR: allow|granted=true/.test(calPermText) &&
+          !/READ_CALENDAR: (ignore|deny)|WRITE_CALENDAR: (ignore|deny)/.test(calPermText)
+        ? 'granted'
+        : (/ignore|deny|granted=false/.test(calPermText) ? 'denied' : 'unknown');
+      if (c[0] > 0 && (c[1] > 0 || tlUp || calOn)) {
+        cfgEl.textContent = '已配置' + (c[2] > 0 ? '（含 CF 别名域名）' : '');
+        cfgEl.className = 'val ok';
+      } else {
+        cfgEl.textContent = '待配置：pb-configure.sh tl / cf / calendar';
+        cfgEl.className = 'val bad';
+      }
+      const legsEl = document.getElementById('legsstate');
+      if (legsEl) {
+        const ago = t => t > 0
+          ? '·' + Math.max(0, Math.floor(Date.now() / 1000) - t) + 's前成功'
+          : '';
+        legsEl.textContent =
+          'CF ' + (c[1] > 0
+            ? (c[4] > 0 ? '已通' + ago(c[4]) : '已配置·暂无成功记录')
+            : '未配置') +
+          ' / TL ' + (tlUp ? '在线' : (tlText.trim() ? '未登录/待配置' : '未运行')) +
+          ' / 日历 ' + (calOn
+            ? '已配置' + (calPerm === 'granted' ? '·权限已授'
+                : calPerm === 'denied' ? '·权限未授' : '·权限未验') + ago(c[5])
+            : '未配置');
+        legsEl.className = 'val' +
+          ((c[1] > 0 || tlUp || calOn) ? ' ok' : ' bad');
+      }
+    }
+    const tl = document.getElementById('tlstate');
+    const ex = document.getElementById('exitstate');
+    const lines = (m.TL || '').split('\n').filter(Boolean);
+    const tlOnline = !/Logged out|NeedsLogin|Tailscale is stopped|not logged in/i.test(m.TL || '') &&
+      /\b100\.\d+\.\d+\.\d+\b/.test(m.TL || '');
+    if (tlOnline) {
+      tl.textContent = '在线 · ' + lines.filter(l => !/^#/.test(l)).length + ' 节点(含本机)';
+      tl.className = 'val ok';
+      const offers = lines.filter(l => l.includes('offers exit node'))
+        .map(l => l.trim().split(/\s+/)[1]);
+      ex.textContent = offers.length ? offers.join(' / ') + ' offers' : '未通告';
+      ex.className = 'val ' + (offers.length ? 'ok' : 'bad');
+    } else {
+      tl.textContent = lines.length ? '未登录/待配置' : '未运行';
+      tl.className = 'val bad'; ex.textContent = '-';
+    }
+    const fcmEl = document.getElementById('fcmstate');
+    const fcm = (m.FCM || '').trim().split(/\s+/);
+    if (fcm[0] === 'gms') {
+      fcmEl.textContent = (fcm[1] === 'v6' ? 'IPv6' : 'IPv4') +
+        ' 长连接在（GMS uid ' + (fcm[2] || '?') + '）';
+      fcmEl.className = 'val ok';
+    } else if (fcm[0] === 'other') {
+      // A :5228 socket owned by another app is not FCM.
+      fcmEl.textContent = '5228 连接非 GMS（uid ' + (fcm[2] || '?') + '，异常）';
+      fcmEl.className = 'val bad';
+    } else { fcmEl.textContent = '无 GMS 长连接（等待重连）'; fcmEl.className = 'val bad'; }
+    const auraOn = (m.AURA || '').includes('aura-on');
+    const aura = document.getElementById('aurastate');
+    aura.textContent = auraOn ? '开（别名改道）' : '关（不改道）';
+    aura.className = 'val' + (auraOn ? ' ok' : '');
+    setSwitch('swAura', auraOn);
+    const guardOn = (m.GUARD || '').includes('guard-on');
+    const guard = document.getElementById('guardstate');
+    guard.textContent = guardOn ? '运行中' : '未运行';
+    guard.className = 'val ' + (guardOn ? 'ok' : 'bad');
+    const pbEl = document.getElementById('pbstate');
+    const pbArmed = (m.PB || '').trim() === 'armed';
+    const uidLines = (m.UIDS || '').trim().split(/\s+/);
+    const uidMissing = uidLines.length < 2 ||
+      uidLines.some(u => !/^\d+$/.test(u) || u === '0');
+    pbEl.textContent = !pbArmed ? '未 armed（异常）'
+      : uidMissing ? 'armed · 捕获未生效（Aura/GMS uid 未找到）'
+      : 'armed · 接管中';
+    pbEl.className = 'val ' + (pbArmed && !uidMissing ? 'ok' : 'bad');
+    const routeM = (m.ROUTE || '').match(/route=(\S+) host=(\S+)/);
+    const routeAge = parseInt(m.ROUTEAGE, 10);
+    const arEl = document.getElementById('auraroute');
+    if (routeM && !routeM[2].includes('mtalk') && !isNaN(routeAge) && routeAge <= 600) {
+      arEl.textContent = routeM[1] + ' · ' + routeM[2] + ' · ' +
+        Math.max(0, routeAge) + ' 秒前';
+      arEl.className = 'val' + (routeM[1].startsWith('cf') ? ' ok' : '');
+    } else if (routeM && !isNaN(routeAge)) {
+      // Stale record must not read as current routing.
+      arEl.textContent = '暂无近期记录（最近 ' + Math.floor(routeAge / 60) +
+        ' 分钟前走 ' + routeM[1] + '）';
+      arEl.className = 'val';
+    } else if (routeM) {
+      arEl.textContent = routeM[1] + ' · ' + routeM[2] + '（时间未知）';
+      arEl.className = 'val';
+    } else { arEl.textContent = '暂无 Aura 记录'; arEl.className = 'val'; }
+    // Nice: all three processes must be present at -10; a missing
+    // process or wrong nice is red, never silently absent from text.
+    const niceEl = document.getElementById('nicestate');
+    const niceMap = {};
+    for (const part of (m.NICE || '').split(';')) {
+      const mm = part.trim().match(/^(-?\d+)\s+(\S+)$/);
+      if (mm) niceMap[mm[2]] = parseInt(mm[1], 10);
+    }
+    const niceParts = [];
+    let niceBad = false;
+    for (const name of ['pbdaemon', 'pbroute', 'tailscaled']) {
+      if (!(name in niceMap)) { niceParts.push(name + ' 缺失'); niceBad = true; }
+      else {
+        niceParts.push(niceMap[name] + ' ' + name);
+        if (niceMap[name] !== -10) niceBad = true;
+      }
+    }
+    niceEl.textContent = niceParts.join(' · ');
+    niceEl.className = 'val ' + (niceBad ? 'bad' : 'ok');
+    document.getElementById('proxystate').textContent =
+      (m.CORE || '').includes('clash-core-on')
+        ? '开（7890 在听，桥不让道、clash 只作最后回退）' : '关（桥 CF/TL 直连）';
+    } finally { done(); }
+  });
+  if (healthDue) {
+    _healthAt = Date.now();
+    // Real health op over 18711 (token read inside the shell, never
+    // in JS): alerts/direct_up/cf_route exist only in daemon memory,
+    // deriving them from files would be a second, drifting truth.
+    exec("BB=$(command -v busybox); [ -x \"$BB\" ] || BB=/data/adb/phonebridge/tailscale/busybox; TOK=$(tr -d ' \\n\\r' 2>/dev/null < /data/adb/phonebridge/tailscale/direct.token); NOW=$(date +%s); printf '{\"token\":\"%s\",\"id\":\"panel-health-%s\",\"ts\":%s,\"op\":\"health\"}\\n' \"$TOK\" \"$NOW\" \"$NOW\" | timeout 5 \"$BB\" nc -w 3 127.0.0.1 18711 2>/dev/null | head -c 8192", (errno, out) => { try {
+      const res = JSON.parse((out || '').trim().split('\n').pop());
+      if (!res.ok) throw new Error('health not ok');
+      const h = JSON.parse(res.out);
+      const al = document.getElementById('healthalerts');
+      if (Array.isArray(h.alerts) && h.alerts.length) {
+        al.textContent = h.alerts.join('；'); al.className = 'val bad';
+      } else if (Array.isArray(h.alerts)) {
+        al.textContent = '无告警'; al.className = 'val ok';
+      } else { al.textContent = '字段缺失'; al.className = 'val bad'; }
+      const du = document.getElementById('directup');
+      du.textContent = h.direct_up ? '在（18711 监听中）' : '未起（异常）';
+      du.className = 'val ' + (h.direct_up ? 'ok' : 'bad');
+      const cr = h.cf_route || {};
+      const cf = document.getElementById('cfroute');
+      cf.textContent = (cr.cf_mode || '-') + ' · 最近 ' +
+        (cr.cf_last_route || '无') + ' · 直连ok ' +
+        (cr.cf_direct_ok ?? '-') + '/代理ok ' + (cr.cf_proxy_ok ?? '-') +
+        '/回退 ' + (cr.cf_fallback_count ?? '-') +
+        (cr.cf_route_error ? ' · ' + cr.cf_route_error : '');
+      cf.className = 'val' + (cr.cf_route_error ? ' bad' : '');
+      } catch (e) {
+        // Probe failure is itself the signal (daemon wedged/down):
+        // show it red, never leave stale green values on screen.
+        for (const id of ['healthalerts', 'directup', 'cfroute']) {
+          const el = document.getElementById(id);
+          el.textContent = 'health 无响应（异常）'; el.className = 'val bad';
+        }
+      } finally { done(); }
+    });
+  }
+}
+function refreshRoutes() {
+  if (!acquire('routes')) return;
+  exec("cat /data/adb/phonebridge/route-switches.json 2>/dev/null", (errno, out) => {
+    try {
+      let obj = null;
+      try { obj = JSON.parse(out.trim()); } catch (e) {
+        const mm = out.match(/"fcm"\s*:\s*(true|false)/);
+        if (mm) obj = { fcm: mm[1] === 'true' };
+      }
+      if (!obj || typeof obj.fcm !== 'boolean') {
+        // Unknown is not "on": disable until a real read succeeds.
+        window._routes = null;
+        setSwitch('swFcm', null);
+        return;
+      }
+      window._routes = { fcm: obj.fcm };
+      setSwitch('swFcm', obj.fcm);
+    } finally { release('routes'); }
+  });
+}
+function toggleRoute(key) {
+  if (!acquire('toggle')) return;
+  // Re-read before writing: cached state may be stale (other end
+  // changed it), and unknown state must never be flipped blind.
+  exec("cat /data/adb/phonebridge/route-switches.json 2>/dev/null", (errno, out) => {
+    let cur = null;
+    try { cur = JSON.parse(out.trim()); } catch (e) {}
+    if (!cur || typeof cur[key] !== 'boolean') {
+      release('toggle');
+      toast(errno === 124 ? '结果未知，正在回读' : '开关状态未知，未修改');
+      refreshRoutes(); return;
+    }
+    const want = !cur[key];
+    const obj = {}; obj[key] = want;  // only {fcm} is persisted
+    writeFile('/data/adb/phonebridge/route-switches.json',
+        JSON.stringify(obj), (ok, werrno) => {
+      if (!ok) {
+        release('toggle');
+        toast(werrno === 124 ? '结果未知，正在回读' : '保存失败，未生效');
+        refreshRoutes(); return;
+      }
+      exec("cat /data/adb/phonebridge/route-switches.json 2>/dev/null", (e2, out2) => {
+        let back = null;
+        try { back = JSON.parse(out2.trim()); } catch (e) {}
+        if (!back || back[key] !== want) {
+          release('toggle');
+          toast('回读不一致，结果未知，正在回读');
+          refreshRoutes(); refresh(); return;
+        }
+        exec("sh /data/adb/service.d/clash-direct-guard.sh apply-routes 2>/dev/null && echo APPLY_DONE || echo APPLY_FAIL", (e3, out3) => {
+          release('toggle');
+          toast(out3.includes('APPLY_DONE')
+            ? key.toUpperCase() + ' 改道已' + (want ? '开（走桥直连）' : '关（clash 开走代理组/关走直连）') + '，新连接立刻生效，不用重启'
+            : '已保存，clash 应用失败（守护会自动对账）');
+          refreshRoutes(); refresh();
+        });
+      });
+    }, '600');
+  });
+}
+function toggleCfg(key) {
+  if (!acquire('toggle')) return;
+  exec("cat /data/adb/phonebridge/vd-config.json 2>/dev/null", (errno, out) => {
+    let cfg = null;
+    try { cfg = JSON.parse(out.trim()); } catch (e) {}
+    if (!cfg || typeof cfg[key] !== 'boolean') {
+      release('toggle');
+      toast(errno === 124 ? '结果未知，正在回读' : 'vd-config 读取失败，未覆盖');
+      refresh(); return;
+    }
+    const want = !cfg[key];
+    cfg[key] = want;
+    writeFile('/data/adb/phonebridge/vd-config.json',
+        JSON.stringify(cfg), (ok, werrno) => {
+      if (!ok) {
+        release('toggle');
+        toast(werrno === 124 ? '结果未知，正在回读' : '保存失败，未生效');
+        refresh(); return;
+      }
+      exec("cat /data/adb/phonebridge/vd-config.json 2>/dev/null", (e2, out2) => {
+        release('toggle');
+        let back = null;
+        try { back = JSON.parse(out2.trim()); } catch (e) {}
+        toast(back && back[key] === want
+          ? '已保存，下次建屏生效' : '回读不一致，结果未知，正在回读');
+        refresh();
+      });
+    }, '600');
+  });
+}
+function restart() {
+  if (!confirm("重启守护进程？") || !acquire('restart')) return;
+  exec("OLD=$(pidof pbdaemon); killall pbdaemon 2>/dev/null; sleep 1; killall -9 pbdaemon 2>/dev/null; sleep 1; pidof pbdaemon >/dev/null 2>&1 || /system/bin/setsid nice -n -10 busybox setuidgid 0:3005 /data/adb/phonebridge/pbdaemon >> /data/adb/phonebridge/daemon.log 2>&1 & sleep 2; P=$(pidof pbdaemon); if [ -n \"$P\" ] && [ \"$P\" != \"$OLD\" ]; then echo RESTART_OK:$P; else echo RESTART_FAIL; fi", (errno, out) => {
+    release('restart');
+    toast(out.includes('RESTART_OK') ? '守护进程已重启' : '重启失败，守护进程未起来');
+    setTimeout(refresh, 2000);
+  });
+}
+function setPerm(lvl) {
+  if (!['readonly', 'write', 'sensitive'].includes(lvl) || !acquire('perm')) return;
+  exec("cat /data/adb/phonebridge/config.json 2>/dev/null", (errno, out) => {
+    let cfg;
+    try { cfg = JSON.parse(out.trim()); if (!cfg || typeof cfg !== 'object') throw new Error('cfg'); }
+    catch (e) { release('perm'); toast('config.json 解析失败，未覆盖'); return; }
+    cfg.perm_level = lvl;
+    writeFile('/data/adb/phonebridge/config.json',
+        JSON.stringify(cfg, null, 2), (ok, werrno) => {
+      if (!ok) {
+        release('perm');
+        toast(werrno === 124 ? '结果未知，正在回读' : '设置失败，未生效');
+        refresh(); return;
+      }
+      exec("cat /data/adb/phonebridge/config.json 2>/dev/null", (e2, out2) => {
+        release('perm');
+        let back = null;
+        try { back = JSON.parse(out2.trim()); } catch (e) {}
+        toast(back && back.perm_level === lvl
+          ? '权限档位已设为 ' + lvl + '，重启守护进程生效'
+          : '回读不一致，结果未知，正在回读');
+        refresh();
+      });
+    }, '600');
+  });
+}
+function toggleAura() {
+  if (!confirm("切换 Aura 直连改道？") || !acquire('toggle')) return;
+  exec("SW=/sdcard/Android/data/com.facebook.aura/files/pb-direct.on; if [ \"$(getprop persist.phonebridge.pb_direct)\" = \"1\" ]; then setprop persist.phonebridge.pb_direct 0; rm -f $SW; echo RESULT:off; else setprop persist.phonebridge.pb_direct 1; mkdir -p ${SW%/*} 2>/dev/null && touch $SW; echo RESULT:on; fi; echo VERIFY:$(getprop persist.phonebridge.pb_direct); [ -f $SW ] && echo FILE:on || echo FILE:off", (errno, out) => {
+    release('toggle');
+    const on = out.includes('RESULT:on') && out.includes('VERIFY:1') && out.includes('FILE:on');
+    const off = out.includes('RESULT:off') && out.includes('VERIFY:0') && out.includes('FILE:off');
+    toast(on ? 'Aura 改道已开，重启 Aura 生效'
+      : off ? 'Aura 改道已关，重启 Aura 生效' : '切换失败，未生效');
+    refresh();
+  });
+}
+function runCheck() {
+  if (!acquire('check')) return;
+  const sum = document.getElementById('checksum');
+  sum.textContent = '检查中…'; sum.className = 'val';
+  const cmd = [
+    'pidof pbdaemon >/dev/null && echo "daemon|1|运行中" || echo "daemon|0|未运行"',
+    'pidof pbroute >/dev/null && echo "pbroute进程|1|运行中" || echo "pbroute进程|0|未运行"',
+    '[ "$(cat /data/adb/phonebridge/pbroute.state 2>/dev/null)" = armed ] && echo "pbroute接管|1|armed" || echo "pbroute接管|0|未armed"',
+    'ss -tln 2>/dev/null | grep -q ":18083 " && echo "18083监听|1|在听" || echo "18083监听|0|未听"',
+    'ss -tln 2>/dev/null | grep -q ":7890 " && echo "clash核心|2|开（桥不让道，不判定）" || echo "clash核心|2|关（直连，不判定）"',
+    'F=$(' + FCM_SHELL + '); case "$F" in gms*) echo "FCM长连接|1|GMS $F";; other*) echo "FCM长连接|0|5228非GMS($F)";; *) echo "FCM长连接|0|无GMS长连接";; esac',
+    '[ "$(getprop persist.phonebridge.pb_direct)" = 1 ] && echo "Aura改道开关|2|开(用户设置，不判定)" || echo "Aura改道开关|2|关(用户设置，不判定)"',
+    'if [ ! -f /data/adb/phonebridge/route-switches.json ]; then echo "FCM开关|2|未知(文件缺失，不判定)"; elif grep -Eq \'"fcm"[[:space:]]*:[[:space:]]*false\' /data/adb/phonebridge/route-switches.json; then echo "FCM开关|2|关(用户设置，不判定)"; elif grep -Eq \'"fcm"[[:space:]]*:[[:space:]]*true\' /data/adb/phonebridge/route-switches.json; then echo "FCM开关|2|开(用户设置，不判定)"; else echo "FCM开关|2|未知(解析失败，不判定)"; fi',
+    // Idle is not a failure, but a stale record is not a pass
+    // either: only a route record <=600s old counts as judged;
+    // older/none/unparseable = not judged, with the age shown.
+    'R=$(grep "conn route=" /data/adb/phonebridge/pbroute.log 2>/dev/null | grep -Ev "mtalk|dport=522[89]|dport=5230" | tail -1); if [ -z "$R" ]; then echo "Aura通路|2|空闲无记录(不判定)"; else TS=$(echo "$R" | cut -d" " -f1,2 | tr / -); E=$(date -d "$TS" +%s 2>/dev/null); RT=$(echo "$R" | sed -n "s/.*route=\\([^ ]*\\).*/\\1/p"); if [ -z "$E" ]; then echo "Aura通路|2|记录时间无法解析(不判定)"; else A=$(( $(date +%s) - E )); if [ "$A" -le 600 ]; then echo "Aura通路|1|${A}秒前走$RT"; else echo "Aura通路|2|空闲(最近$((A/60))分钟前走$RT，不判定)"; fi; fi; fi',
+    'pidof tailscaled >/dev/null && echo "Tailscale|1|运行中" || echo "Tailscale|0|未运行"'
+  ].join('; ');
+  exec(cmd, (errno, out) => {
+    release('check');
+    const rows = out.trim().split('\n').filter(l => l.includes('|'))
+      .map(l => l.split('|'))
+      .filter(r => ['0', '1', '2'].includes(r[1]));
+    if (!rows.length) {
+      document.getElementById('checklist').innerHTML = '';
+      sum.textContent = '检查失败';
+      sum.className = 'val bad';
+    } else {
+      // Status 2 = not judged (user setting / idle): shown, but
+      // excluded from the denominator. Say so in the summary --
+      // "6/6" alone read as all 10 items judged and passing.
+      const judged = rows.filter(r => r[1] !== '2');
+      const okN = judged.filter(r => r[1] === '1').length;
+      const skipN = rows.length - judged.length;
+      document.getElementById('checklist').innerHTML = rows.map(r =>
+        '<div class="row"><span class="k">' + esc(r[0]) + '</span><span class="val ' +
+        (r[1] === '1' ? 'ok' : r[1] === '2' ? '' : 'bad') + '">' +
+        (r[1] === '1' ? '✓ ' : r[1] === '2' ? '· ' : '✗ ') +
+        esc(r[2] || '') + '</span></div>').join('');
+      sum.textContent = judged.length
+        ? okN + '/' + judged.length + ' 正常' +
+          (skipN ? '（另 ' + skipN + ' 项不判定，未计入分母）' : '')
+        : '无判定项（' + skipN + ' 项不判定）';
+      sum.className = 'val ' +
+        (!judged.length ? '' : okN === judged.length ? 'ok' : 'bad');
+    }
+    document.getElementById('checktime').textContent =
+      '上次检查 ' + new Date().toLocaleTimeString('zh-CN', {hour12:false});
+  });
+}
+refresh(); refreshRoutes(); runCheck();
+setInterval(() => { if (!document.hidden) { refresh(); refreshRoutes(); } }, 15000);
+</script>
+</main></body>
+</html>

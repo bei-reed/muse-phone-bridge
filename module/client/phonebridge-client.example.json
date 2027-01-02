@@ -1,0 +1,9 @@
+{
+  "secret_hex": "",
+  "cf_url": "",
+  "cf_key": "",
+  "direct_host": "",
+  "direct_port": 18711,
+  "direct_token": "",
+  "calendar": true
+}

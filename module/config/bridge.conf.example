@@ -1,0 +1,102 @@
+# phonebridge 单一真源配置模板（clean 包）
+#
+# 运行时真源：/data/adb/phonebridge/bridge.conf（0600，root only）
+# 本模板只作参考，不要直接把密钥写进模块目录。推荐让 Muse 经
+# root shell 运行 pb-configure.sh 自动生成（可选入口：用户定版经
+# com.musebridge.noroot App 的 root 配置通道，或任意 root shell）：
+#   sh /data/adb/modules/phonebridge/pb-configure.sh tl --authkey <tskey-...>
+#   sh /data/adb/modules/phonebridge/pb-configure.sh cf --domain example.com \
+#        --relay https://relay.example.com
+# pb-configure.sh 会把本文件所有项写入 bridge.conf，并生成各组件的
+# 运行时配置（daemon config.json、hook route.conf、route-switches.json）。
+# 手工编辑 bridge.conf 后运行 `pb-configure.sh apply` 即可生效。
+# 值用单引号包裹；空值 = 该通道/功能未配置（不报错，另一条腿照常可用）。
+
+# ---- 配对 secret（hex，>=32 字符；留空时 pb-configure 本地自动生成）----
+PB_SECRET_HEX=''
+# daemon 权限档：readonly|write|sensitive（默认 sensitive，全能力）
+PB_PERM_LEVEL='sensitive'
+
+# ---- CF 通道（Cloudflare Worker relay + 自定义域名别名）----
+# Worker 长轮询地址（部署包内 cf-relay/worker.js 后得到）
+PB_CF_URL=''
+# Worker 鉴权 key（与 Worker 的 PB_KEY secret 一致；留空自动生成，
+# 生成后需把同一值设到 Worker，pb-configure 输出里会给出）
+PB_CF_KEY=''
+# 可选：relay 的自定义域名 host（host 或 host:port），覆盖 PB_CF_URL 的 host
+PB_CF_RELAY_HOST=''
+# auto|proxy|direct6（auto：workers.dev 走本地代理，自定义域名直连优先）
+PB_CF_TRANSPORT='auto'
+PB_CF_PROXY='http://127.0.0.1:7890'
+# 别名域名：Aura 流量改道到 <label>.<PB_CF_DOMAIN>，由
+# cf-relay/alias-proxy-worker.js 反代回 Meta 域名。留空 = 不改道。
+PB_CF_DOMAIN=''
+PB_CF_ALIAS_MUSE='muse'
+PB_CF_ALIAS_HATCH='hatch'
+# 注：hatch-api 不改道（故意），无 PB_CF_ALIAS_HATCHAPI 配置项。
+# 自定义 label 时须同步 alias-proxy-worker.js 的 MAP；pb-configure cf
+# 会生成 alias-map.json 片段并在输出里警告（见 README）。
+PB_CF_ALIAS_GRAPH='graph'
+
+# ---- TL 通道（Tailscale）----
+PB_TL_HOSTNAME='phonebridge'
+# 对端出口 socks5 地址 host:port（例如你 VM 上经 tailnet 可达的
+# socks5 出口；只给 host 时端口用 PB_TL_EXIT_PORT；IPv6 字面量
+# 写 [addr]:port 或裸 addr 均可）。
+# 留空 = 经本机 tailscaled socks 直接出站（配合 exit node 使用）。
+PB_TL_PEER=''
+PB_TL_EXIT_PORT='18082'
+# 是否把 clash API 经 tailnet serve 出去（1=开，默认关 opt-in；
+# 本机个人版默认开。关时 pb-configure tl/apply 会 best-effort
+# 取消已 serve 的配置）
+PB_TL_SERVE_CLASH='0'
+# advertise-routes 覆盖值（留空 = 自动探测局域网网段）
+PB_ADVERTISE_ROUTES=''
+
+# ---- clash 共存（可选；没有 clash 时整段自动跳过）----
+PB_CLASH_CFG='/data/adb/box_bll/clash/config.yaml'
+PB_CLASH_DIR='/data/adb/box_bll/clash'
+PB_CLASH_BIN='/data/adb/box_bll/bin/clash'
+# guard 在 clash 配置里维护的通用命名（可改成你订阅里已有的名字）
+PB_CLASH_EXIT_NAME='PB-TL-EXIT'
+PB_CLASH_DIALER_NAME='PB-TL-DIALER'
+PB_CLASH_FCM_GROUP='PB-FCM-TL'
+# FCM 组兜底成员（你订阅里的 Google/FCM 组名；留空 = 兜底成员为
+# DIRECT：面板关 FCM 时 clash 侧切 DIRECT 直连，开时固定切 TL 出口，
+# 不再按 TL 存活探活切换）
+PB_CLASH_FCM_FALLBACK=''
+# FCM RULE-SET 名（留空 = 不维护该规则）
+PB_CLASH_FCM_RULESET=''
+# 直连规则目标组（默认 DIRECT；可填你订阅的直连组名）
+PB_CLASH_DIRECT_GROUP='DIRECT'
+# 额外直连域名后缀，逗号分隔（如 example.com,example.org）
+PB_DIRECT_SUFFIXES=''
+# 需要把拒绝项顶到首位的组名，逗号分隔；拒绝项名字如下。
+# 都留空 = 自动探测：组名含 特殊/广告/拦截/reject 且成员含 REJECT 类
+# 拒绝项（REJECT/拒绝/禁止）的组，探测到才维护、探测不到不乱改。
+# 示例（按你订阅实际名字填）：
+# PB_CLASH_REJECT_GROUPS='特殊地址,广告拦截'
+# PB_CLASH_REJECT_NAME='REJECT'
+PB_CLASH_REJECT_GROUPS=''
+PB_CLASH_REJECT_NAME=''
+# clash 日志级别（默认 warning；check 容忍 info|warning|error|silent
+# 任一合格级别不重写，fix 写入此配置档）
+PB_CLASH_LOG_LEVEL='warning'
+
+# ---- 其它 ----
+# FCM 改道开关（1=TL 优先，0=不优先；面板开关改动会在下次
+# pb-configure apply 前回读同步进本文件，不会被悄悄改回；
+# 本次命令显式 --fcm/from-json 给新值时以新值为准。权限档同理）
+PB_FCM_ROUTE='1'
+# 日历免中转腿（1=开，默认开；只需共享 secret + Aura 日历权限，
+# 不依赖 CF 域名/TL 账号。CF/TL 都失败时 Muse 侧自动切日历兜底）
+PB_CALENDAR='1'
+# 用户自备 CA 证书路径（Android cacerts 命名 <hash>.0；留空 = 不装
+# CA，只认此显式文件，不扫目录里其它 *.0）
+PB_CA_FILE=''
+# GGAT hosts 同步（1=开，默认关 opt-in；本机个人版默认开。
+# 仅当装了 GGAT 模块时有意义；手动 check/force 未开时会明确提示）
+PB_GGAT_SYNC='0'
+PB_GGAT_DIR='/data/adb/modules/GGAT_10007'
+# 桥进程 nice 值
+PB_NICE_TARGET='-10'

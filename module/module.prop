@@ -1,0 +1,6 @@
+id=phonebridge
+name=Muse 桥接 (phonebridge)
+version=1.2.105-clean
+versionCode=12105
+author=phonebridge
+description=Muse root 桥（clean 包）：TL+CF 双通道+虚拟屏大窗+超级岛，刷完重启后运行 pb-configure.sh 配置。daemon 1.4.24 hook 2.33; 专心 Aura/桥/FCM/文件捕获
