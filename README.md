@@ -33,6 +33,14 @@ Zero-config one-tap pairing · Open source (GPL-3.0) · v1.9.51
 
 不用 root、不用部署服务器、不用注册账号。配对后 Muse 能读界面、点击、滑动、截图、感知通知；以后想升 ADB / root，不用重新配对。
 
+<p align="center">
+  <img src="docs/assets/01-home-pair.jpg" width="260" alt="首页与配对">
+  <img src="docs/assets/02-panel.jpg" width="260" alt="状态面板">
+  <img src="docs/assets/05-island-vd.jpg" width="260" alt="超级岛与虚拟屏">
+</p>
+
+<p align="center"><sub>首页配对 · 状态面板 · 超级岛与虚拟屏</sub></p>
+
 ### 三种模式：免 root 先行
 
 App 是大门：自动生成中继和一步配对提示词，你把提示词整段发给 Muse，手机上核对六位码点允许，完成。不用部署服务器、不用注册账号、不用改配置文件。
@@ -66,6 +74,13 @@ App 是大门：自动生成中继和一步配对提示词，你把提示词整�
 ### 进阶：root 桥模块（可选）
 
 仅需安装这一个模块，**Muse 即可远程控制你的手机**；搭配 bot（[微信 bot](https://github.com/bei-reed/wechat-ilink-muse-bridge/tree/clean-config-20261231)）使用，随时随地在聊天中下达指令。root 档把完整的 **phonebridge 桥模块**（Magisk / KernelSU / SukiSU）直接内置在 App 里，刷入、热加载、配置全由你的 Muse 完成；模块桥一通，App 本身就可以关闭甚至卸载。
+
+<p align="center">
+  <img src="docs/assets/03-mode-root.jpg" width="260" alt="root 模式">
+  <img src="docs/assets/04-module-panel.jpg" width="260" alt="桥模块面板">
+</p>
+
+<p align="center"><sub>root 模式 · 桥模块面板</sub></p>
 
 **🌐 改道直连——Muse 免代理运行**
 - 不用开 clash、不用装代理 App、不用维护订阅和规则，Muse 直接就能用，没有代理要保活。
@@ -122,6 +137,14 @@ GPL-3.0。自由使用、修改和分发；衍生作品须以相同许可开源�
 
 No root, no servers, no accounts. After pairing Muse can read the screen, tap, swipe, screenshot and sense notifications; upgrade to ADB / root later without re-pairing.
 
+<p align="center">
+  <img src="docs/assets/01-home-pair.jpg" width="260" alt="Home and pairing">
+  <img src="docs/assets/02-panel.jpg" width="260" alt="Status panel">
+  <img src="docs/assets/05-island-vd.jpg" width="260" alt="Dynamic Island and virtual display">
+</p>
+
+<p align="center"><sub>Home &amp; pairing · Status panel · Dynamic Island &amp; virtual display</sub></p>
+
 ### Three modes: start no-root
 
 The app is the front door: it generates the relay and a one-step pairing prompt, you send the prompt to your Muse, confirm the six-digit code on the phone, done. No servers, no accounts, no config files.
@@ -154,6 +177,13 @@ The app is the front door: it generates the relay and a one-step pairing prompt,
 ### Advanced: the root bridge module (optional)
 
 Install just this one module, and **Muse can operate your phone remotely** — pair it with a bot ([WeChat bot](https://github.com/bei-reed/wechat-ilink-muse-bridge/tree/clean-config-20261231)) and give commands from chat, anytime and anywhere. The root tier ships the complete **phonebridge module** (Magisk / KernelSU / SukiSU) inside the app; your Muse flashes, hot-loads and configures it, and once the module bridge is up, the app itself can be closed or uninstalled.
+
+<p align="center">
+  <img src="docs/assets/03-mode-root.jpg" width="260" alt="Root mode">
+  <img src="docs/assets/04-module-panel.jpg" width="260" alt="Bridge module panel">
+</p>
+
+<p align="center"><sub>Root mode · Bridge module panel</sub></p>
 
 **🔀 Three connection legs, automatic failover**
 - **CF leg (Cloudflare)** — relay Worker; fast first byte, encrypted envelope.
