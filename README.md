@@ -2,18 +2,20 @@
 
 # Muse Phone Bridge
 
-**一个模块，让 Muse 远程掌控你的手机。**
-**One module. Your phone, in Muse's hands.**
+**免 root 先上手：让 Muse 远程使用你的安卓手机。**
+**Start no-root: let Muse use your Android phone remotely.**
 
-零配置一键配对，剩下的交给桥模块。
-Zero-config, one-tap pairing — then the bridge module does the heavy lifting.
+零配置一键配对 · 已开源（GPL-3.0）· 当前版本 v1.9.50
+Zero-config one-tap pairing · Open source (GPL-3.0) · v1.9.50
 
 [![Platform](https://img.shields.io/badge/platform-Android-3DDC84?logo=android&logoColor=white)](https://github.com/bei-reed/muse-phone-bridge)
 [![Modes](https://img.shields.io/badge/modes-No--root%20%7C%20ADB%20%7C%20Root-blue)](https://github.com/bei-reed/muse-phone-bridge)
 [![License](https://img.shields.io/badge/license-GPL--3.0-green)](https://www.gnu.org/licenses/gpl-3.0)
-[![Version](https://img.shields.io/badge/app-v1.9.50-orange)](https://pan.quark.cn/s/096c3035370d)
+[![Version](https://img.shields.io/badge/app-v1.9.50-orange)](https://github.com/bei-reed/muse-phone-bridge/releases)
 
-[中文](#中文) · [English](#english) · [下载更新 / Download](https://pan.quark.cn/s/096c3035370d)
+[中文](#中文) · [English](#english) · [下载 / Download](https://github.com/bei-reed/muse-phone-bridge/releases) · [夸克网盘](https://pan.quark.cn/s/096c3035370d)
+
+**觉得有用，欢迎点个 Star ⭐ 支持继续维护。**
 
 </div>
 
@@ -21,7 +23,45 @@ Zero-config, one-tap pairing — then the bridge module does the heavy lifting.
 
 ## 中文
 
-### ⭐ 功能亮点——桥模块
+### 先看演示：三步配对（约一分钟）
+
+```text
+1. 打开 App 选「免 root」  →  按引导开通无障碍 + 通知使用权
+2. 点「生成配对提示词」    →  整段发给你的 Muse
+3. Muse 报六位核对码      →  和手机一致时点「允许」，连接完成
+```
+
+不用 root、不用部署服务器、不用注册账号。配对后 Muse 能读界面、点击、滑动、截图、感知通知；以后想升 ADB / root，不用重新配对。
+
+### 三种模式：免 root 先行
+
+App 是大门：自动生成中继和一步配对提示词，你把提示词整段发给 Muse，手机上核对六位码点允许，完成。不用部署服务器、不用注册账号、不用改配置文件。
+
+| 模式 | Muse 能做什么 | 你需要准备 |
+|---|---|---|
+| **免 root 版** | 读界面、点击、滑动、截图、通知感知 | 开通无障碍 + 通知使用权 |
+| **ADB 版** | 以上全部 + 约 39 个结构化 ADB 操作：应用管理、设置、诊断、文件；一键配好权限；Shizuku 后台助手、不开无障碍读界面、App 内虚拟屏 | 运行 Shizuku 并授权本应用 |
+| **root 版** | 以上全部 + root shell 与完整桥模块 | 手机已 root 并授权本应用 |
+
+- **一键升档**——先免 root 上手，以后升 ADB/root 不用重新配对；由你选，不静默升权。
+- **ADB 档补满（v1.9.46）**——结构化操作代替只有裸 shell，一键配好权限（授权/无障碍/通知/电池白名单），Shizuku 后台助手常驻，不开无障碍也能读界面注入，App 内虚拟屏后台跑应用；能力状态逐项如实显示。
+- **中继自愈**——多条前门保活、自动检测切换，中继失效一键复制恢复提示词。
+- **三档都能改道**——免 root 用 App VPN 服务只圈 Muse，root 在模块层改道。
+- 后台保活拉满、App 内检查更新、两底栏 Miuix 界面大白话状态。
+
+### 快速开始（约一分钟）
+
+1. 打开 App，在「配对」页选模式，按引导开通授权。
+2. 点「生成配对提示词」，整段发给你的 Muse。
+3. Muse 报出六位核对码，和手机一致时点「允许」。连接完成。
+
+### 下载与更新
+
+- **最新版 v1.9.50（GitHub）：** https://github.com/bei-reed/muse-phone-bridge/releases
+- **夸克网盘（国内推荐）：** https://pan.quark.cn/s/096c3035370d
+- 也可以在 App 首页点「检查更新」。
+
+### 进阶：root 桥模块（可选）
 
 仅需安装这一个模块，**Muse 即可远程控制你的手机**；搭配 bot（[微信 bot](https://github.com/bei-reed/wechat-ilink-muse-bridge/tree/clean-config-20261231)）使用，随时随地在聊天中下达指令。root 档把完整的 **phonebridge 桥模块**（Magisk / KernelSU / SukiSU）直接内置在 App 里，刷入、热加载、配置全由你的 Muse 完成；模块桥一通，App 本身就可以关闭甚至卸载。
 
@@ -54,34 +94,6 @@ Zero-config, one-tap pairing — then the bridge module does the heavy lifting.
 - 守卫：重启后自动旋转守卫、分身（999）保护、CA 证书槽位、可选 hosts 同步。
 - 干净包：不带任何个人域名、账号或烘焙密钥，secret 设备本地生成，三腿状态不假绿。
 
-### App——零配置配对入口
-
-App 是大门：自动生成中继和一步配对提示词，你把提示词整段发给 Muse，手机上核对六位码点允许，完成。不用部署服务器、不用注册账号、不用改配置文件。
-
-| 模式 | Muse 能做什么 | 你需要准备 |
-|---|---|---|
-| **免 root 版** | 读界面、点击、滑动、截图、通知感知 | 开通无障碍 + 通知使用权 |
-| **ADB 版** | 以上全部 + 约 39 个结构化 ADB 操作：应用管理、设置、诊断、文件；一键配好权限；Shizuku 后台助手、不开无障碍读界面、App 内虚拟屏 | 运行 Shizuku 并授权本应用 |
-| **root 版** | 以上全部 + root shell 与完整桥模块 | 手机已 root 并授权本应用 |
-
-- **一键升档**——先免 root 上手，以后升 ADB/root 不用重新配对；由你选，不静默升权。
-- **ADB 档补满（v1.9.46）**——结构化操作代替只有裸 shell，一键配好权限（授权/无障碍/通知/电池白名单），Shizuku 后台助手常驻，不开无障碍也能读界面注入，App 内虚拟屏后台跑应用；能力状态逐项如实显示。
-- **中继自愈**——多条前门保活、自动检测切换，中继失效一键复制恢复提示词。
-- **三档都能改道**——免 root 用 App VPN 服务只圈 Muse，root 在模块层改道。
-- 后台保活拉满、App 内检查更新、两底栏 Miuix 界面大白话状态。
-
-### 快速开始（约一分钟）
-
-1. 打开 App，在「配对」页选模式，按引导开通授权。
-2. 点「生成配对提示词」，整段发给你的 Muse。
-3. Muse 报出六位核对码，和手机一致时点「允许」。连接完成。
-
-### 下载与更新
-
-- **最新版 v1.9.50（GitHub）：** https://github.com/bei-reed/muse-phone-bridge/releases
-- **夸克网盘（国内推荐）：** https://pan.quark.cn/s/096c3035370d
-- 也可以在 App 首页点「检查更新」。
-
 ### 捐赠支持
 
 欢迎在 App 首页底部「捐赠支持」里打赏（支付宝 / 微信赞赏码已内置，点击跳转付款，长按保存）。感谢支持！
@@ -98,34 +110,17 @@ GPL-3.0。自由使用、修改和分发；衍生作品须以相同许可开源�
 
 ## English
 
-### ⭐ Highlights — the bridge module
+### Demo first: pair in three steps (about a minute)
 
-Install just this one module, and **Muse can operate your phone remotely** — pair it with a bot ([WeChat bot](https://github.com/bei-reed/wechat-ilink-muse-bridge/tree/clean-config-20261231)) and give commands from chat, anytime and anywhere. The root tier ships the complete **phonebridge module** (Magisk / KernelSU / SukiSU) inside the app; your Muse flashes, hot-loads and configures it, and once the module bridge is up, the app itself can be closed or uninstalled.
+```text
+1. Open the app, pick "No-root"  ->  grant accessibility + notification access
+2. Tap "Generate pairing prompt" ->  send the whole prompt to your Muse
+3. Muse replies a 6-digit code  ->  tap "Allow" if it matches your phone
+```
 
-**🔀 Three connection legs, automatic failover**
-- **CF leg (Cloudflare)** — relay Worker; fast first byte, encrypted envelope.
-- **TL leg (Tailscale)** — direct tailnet connection to the phone daemon: full command set, file streaming, live event subscription.
-- **Calendar leg (no relay)** — commands travel as encrypted calendar shards; zero third-party server, zero account, last-resort fallback. Retries reuse the same message id, so a command executes at most once.
-- Legs race and fail over automatically; any one leg configured is enough to start, the rest can be added later. One config file, one idempotent command your Muse runs for you.
+No root, no servers, no accounts. After pairing Muse can read the screen, tap, swipe, screenshot and sense notifications; upgrade to ADB / root later without re-pairing.
 
-**📱 Full phone control for Muse**
-- Root shell, batch commands and macros, permission tiers with on-phone confirmation for sensitive operations.
-- Accessibility element tree, tap / swipe / text input, screenshots.
-- **Virtual display** — run and operate apps on a background screen without disturbing the real one; status syncs to the Dynamic Island, no preview pops up unless you ask.
-- File push/pull with chunking, resume and MD5 verification; large files prefer the CF leg and fall back automatically.
-- Clipboard helper, notification sensing, mailbox / coordination events with near-instant wake-up.
-
-**🏝️ Dynamic Island & approvals**
-- Working / stuck / done states with dynamic icons; big-window controls (pause / stop / minimize back to island).
-- Approvals surface on the island with real **Allow / Always allow / Deny** buttons — payment and credential cards are never bypassed.
-
-**🛡️ Panel & self-maintenance**
-- Miuix-style panel with true-value status cards and a 10-item health check; the only traffic switch left is FCM.
-- Boot self-start, top-priority daemon keepalive (nice −10, anti-kill), log rotation and housekeeping.
-- Guards: auto-rotation guard after reboot, clone-profile (999) protection, CA certificate slot, optional hosts sync.
-- Clean package: no personal domains, accounts or baked-in secrets; secrets are generated on-device, leg status never fakes green.
-
-### The app — zero-config pairing
+### Three modes: start no-root
 
 The app is the front door: it generates the relay and a one-step pairing prompt, you send the prompt to your Muse, confirm the six-digit code on the phone, done. No servers, no accounts, no config files.
 
@@ -151,6 +146,33 @@ The app is the front door: it generates the relay and a one-step pairing prompt,
 - **Latest release v1.9.50 (GitHub):** https://github.com/bei-reed/muse-phone-bridge/releases
 - **Quark Drive (recommended in China):** https://pan.quark.cn/s/096c3035370d
 - Or tap **Check for updates** in the app.
+
+### Advanced: the root bridge module (optional)
+
+Install just this one module, and **Muse can operate your phone remotely** — pair it with a bot ([WeChat bot](https://github.com/bei-reed/wechat-ilink-muse-bridge/tree/clean-config-20261231)) and give commands from chat, anytime and anywhere. The root tier ships the complete **phonebridge module** (Magisk / KernelSU / SukiSU) inside the app; your Muse flashes, hot-loads and configures it, and once the module bridge is up, the app itself can be closed or uninstalled.
+
+**🔀 Three connection legs, automatic failover**
+- **CF leg (Cloudflare)** — relay Worker; fast first byte, encrypted envelope.
+- **TL leg (Tailscale)** — direct tailnet connection to the phone daemon: full command set, file streaming, live event subscription.
+- **Calendar leg (no relay)** — commands travel as encrypted calendar shards; zero third-party server, zero account, last-resort fallback. Retries reuse the same message id, so a command executes at most once.
+- Legs race and fail over automatically; any one leg configured is enough to start, the rest can be added later. One config file, one idempotent command your Muse runs for you.
+
+**📱 Full phone control for Muse**
+- Root shell, batch commands and macros, permission tiers with on-phone confirmation for sensitive operations.
+- Accessibility element tree, tap / swipe / text input, screenshots.
+- **Virtual display** — run and operate apps on a background screen without disturbing the real one; status syncs to the Dynamic Island, no preview pops up unless you ask.
+- File push/pull with chunking, resume and MD5 verification; large files prefer the CF leg and fall back automatically.
+- Clipboard helper, notification sensing, mailbox / coordination events with near-instant wake-up.
+
+**🏝️ Dynamic Island & approvals**
+- Working / stuck / done states with dynamic icons; big-window controls (pause / stop / minimize back to island).
+- Approvals surface on the island with real **Allow / Always allow / Deny** buttons — payment and credential cards are never bypassed.
+
+**🛡️ Panel & self-maintenance**
+- Miuix-style panel with true-value status cards and a 10-item health check; the only traffic switch left is FCM.
+- Boot self-start, top-priority daemon keepalive (nice −10, anti-kill), log rotation and housekeeping.
+- Guards: auto-rotation guard after reboot, clone-profile (999) protection, CA certificate slot, optional hosts sync.
+- Clean package: no personal domains, accounts or baked-in secrets; secrets are generated on-device, leg status never fakes green.
 
 ### Donate
 
