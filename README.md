@@ -25,6 +25,13 @@ Zero-config one-tap pairing · Open source (GPL-3.0) · v1.9.50
 
 ### 先看演示：三步配对（约一分钟）
 
+<p align="center">
+  <img src="docs/assets/01-home-pair.jpg" width="260" alt="首页配对">
+  <img src="docs/assets/02-panel.jpg" width="260" alt="控制面板">
+  <img src="docs/assets/05-island-vd.jpg" width="260" alt="灵动岛与虚拟屏">
+</p>
+
+
 ```text
 1. 打开 App 选「免 root」  →  按引导开通无障碍 + 通知使用权
 2. 点「生成配对提示词」    →  整段发给你的 Muse
@@ -63,6 +70,12 @@ App 是大门：自动生成中继和一步配对提示词，你把提示词整�
 - 也可以在 App 首页点「检查更新」。
 
 ### 进阶：root 桥模块（可选）
+
+<p align="center">
+  <img src="docs/assets/03-mode-root.jpg" width="260" alt="root 模式">
+  <img src="docs/assets/04-module-panel.jpg" width="260" alt="桥模块面板">
+</p>
+
 
 仅需安装这一个模块，**Muse 即可远程控制你的手机**；搭配 bot（[微信 bot](https://github.com/bei-reed/wechat-ilink-muse-bridge/tree/clean-config-20261231)）使用，随时随地在聊天中下达指令。root 档把完整的 **phonebridge 桥模块**（Magisk / KernelSU / SukiSU）直接内置在 App 里，刷入、热加载、配置全由你的 Muse 完成；模块桥一通，App 本身就可以关闭甚至卸载。
 
