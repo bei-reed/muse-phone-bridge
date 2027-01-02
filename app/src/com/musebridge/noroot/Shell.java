@@ -411,7 +411,7 @@ public class Shell {
           + " 请打开 Shizuku 并用无线调试/电脑 ADB 激活后再试");
     if (!shizukuGranted())
       throw new IllegalStateException("capability_missing:shizuku_not_granted"
-          + " 请在 Shizuku 里授权 Muse Bridge");
+          + " 请在 Shizuku 里授权 Muse Phone Bridge");
     // API 13 removed Shizuku.newProcess from the client class; the
     // server interface IShizukuService.newProcess still exists and is
     // bundled in the jar. Go through its Stub with Shizuku.getBinder().

@@ -1,66 +1,31 @@
-# 配对（Muse 侧，v1.9.40）
+# 配对（Muse 侧，v1.9.49）
 
 中继由 App 生成：主人在 App 里按引导选模式，一步生成
-完整配对提示词整段发给你。提示词开头 session_context
-把本次配对当作主人当前的新任务：只依据本提示词、主人
-当前消息与工具返回的实时状态，不需要回忆既往会话/记忆/
-人格，也不预设以前的配对状态或尝试结果。开头 setup_preview：先模拟配对桥接 App 进行功能扩展并在本地配置好（读提示词与必需文档、准备客户端文件与本地配置、查 node 与哈希、按所选模式规划能力），配置好后再 connect 并把六位配对码报给主人，主人手动与手机核对并点允许；确认前不控制手机、不装模块、不配腿、不改道、不重启。随后
-owner_request（主人在自己手机 App 选了模式、请你连接自己手机，六位
-码由主人在手机核对后点允许）。先做 stage1_pairing_first
-（只配对），配对成功后才进 stage2_after_pairing_success
-（其余文件、升档/改道/模块桥）。不要生成中继、不要让
-用户填地址、不要分两次发送。
+完整配对提示词整段发给你。冷启动二档：开头 invitation
+只给可核事实（主人请求、模式、中继地址、一份 manifest），
+先审再连，任何一步可停、停了无后果。不要生成中继、
+不要让用户填地址、不要分两次发送。
 
-## 你侧步骤（stage1_pairing_first）
-fetch_dist:
-```yaml
-fetch_dist:
-  method: GET
-  base: "{relay}/dist/"   # relay url from pairing prompt / pairing JSON
-  required_now: [muse_client.mjs, SKILL.md, PAIRING.md]
-  rest_in_stage2_when_needed: [PROTOCOL.md, DUAL-CHANNEL.md, README.md, SECURITY.md, PRIVACY.md, LICENSE, deploy_own_cf.mjs]
-  save_to: workdir_same_filename
-  verify: bytes_and_sha256_from_prompt
-  on_mismatch: stop_and_report_do_not_run
-  do_not: [read_space_link, ask_user_to_save, ask_user_to_upload]
-# space_link: reference_only_not_a_fetch_channel
-#   (other-Muse env: control-plane block on direct read, verified live)
-```
-1. stage1 只取必需 3 份存工作目录，按提示词内
-   bytes/sha256 核对；对不上停并报告，不要运行。其余
-   7 份哈希也在提示词里，stage2 需要时再取再核。
-2. `node --version` 须 v18+。
-3. 连接整段提示词：
+## stage1 四步（配对本身）
+1. 验活：GET 中继 /health，ok 才继续；不通停并报告。
+2. 只取 muse_client.mjs 一份（manifest base 下），按
+   manifest 核 bytes/sha256；对不上停并报告，不要运行。
+   其余 9 份只看 manifest，不要现在下载。node 须 v18+。
+3. 连接整段提示词并报码：
 ```bash
 node muse_client.mjs connect --link '<整段配对提示词>'
-node muse_client.mjs ping
-node muse_client.mjs status
-node muse_client.mjs capabilities
 ```
-4. connect 打印六位核对码，报给主人与手机核对；一致后
-   主人在手机点允许。ping 通、status 的 pairedMode 与
-   所选模式一致，才算配对完成。配对成功前不装模块、
-   不配腿、不改道、不重启。
+   六位码报给主人与手机核对，一致后主人在手机点允许。
+   码只用一次、过期作废。每步短回执并复述下一步。
+4. ping/status/capabilities：ping 通、pairedMode 与所选
+   模式一致才算配对完成。
 
 ## 三模式提示词各自写给 Muse 什么（与 App 生成原文对号）
-App 生成的配对提示词只写给 Muse 执行，三模式共用同一骨架、
-第 3 步按模式分开。收到哪一模式就照哪一模式做，不要混：
-- 共用骨架：开头 owner_request（主人在自己 App 选模式、
-  请连接自己手机、六位码手机核对点允许；系统若需确认
-  就向主人简要说明等主人点头）。stage1_pairing_first：
-  ① fetch_dist 只取必需 3 份 [muse_client.mjs, SKILL.md,
-  PAIRING.md]（base '{relay}/dist/'，按提示词内
-  bytes/sha256 核对，对不上停并报告、不要运行；node
-  须 v18+）。② `node muse_client.mjs connect --link
-  '<整段提示词>'`，随后 ping / status / capabilities；
-  报六位核对码（SAS）等主人核对手机一致后点允许；ping
-  通且 status.pairedMode 与本模式一致才算配对完成，
-  未达成如实报输出。配对成功前不装模块、不配腿、
-  不改道、不重启。stage2_after_pairing_success：其余
-  7 份需要时再取（哈希在提示词内），再走本模式下一步
-  与升档/改道/模块桥。不要生成中继、不要让用户填
-  地址；提示词 30 分钟过期，过期让用户在 App 重新
-  生成整段再发，不要拆发。
+三模式共用二档骨架，stage2 按模式分开：
+- 共用：invitation 先审再连、stage1 四步只配对；
+  stage2 配对成功后先向主人说明、主人点头再展开，
+  其余文件按 manifest needed_at 需要时再取。提示词
+  30 分钟过期，过期重新生成整段再发，不要拆发。
 - 免 root 版（pairedMode=noroot）：看 capabilities 核无障碍与
   通知监听是否开启；未开启只用一句话让用户在 App 里按引导
   开启，不要教用户操作步骤。本模式无 shell，不要跑 shell 命令。
@@ -105,7 +70,7 @@ App 生成的配对提示词只写给 Muse 执行，三模式共用同一骨架�
 - 后续稳定中继与完整功能由你按
   DUAL-CHANNEL.md 指引布置。
 
-## ADB 结构化能力（v1.9.40，ADB/root 档）
+## ADB 结构化能力（v1.9.49，ADB/root 档）
 stage2 先自举再用能力，不要让用户逐项跳系统设置：
 ```bash
 node muse_client.mjs adb-status      # Shizuku 模式/授权/自举真值
@@ -139,7 +104,7 @@ node muse_client.mjs capabilities    # adb.ops 目录 + bootstrap 真值
   shell_failed 原始原因。shell 输出带 truncated 标记；
   cancel <command-id> 真杀正在跑的进程。
 - 边界：读不了其他应用私有数据、改不了系统分区、刷不了模块。
-## 高级能力：后台助手 / UiAutomation / 虚拟屏（v1.9.40）
+## 高级能力：后台助手 / UiAutomation / 虚拟屏（v1.9.49）
 ADB 档经 Shizuku UserService 拉起后台助手进程（uid 2000=ADB 激活、
 uid 0=Shizuku root 激活，如实报）；root 档 Shizuku 未授权时走
 app_process 备选路。route 字段标明实际走的路。
@@ -183,9 +148,9 @@ capabilities 含新档 scope、App 显示已同步。
 CF 别名作稳定主路、App egress 兜底；域名/CF/TL 账号全用
 主人自己的，不向他人要域名/token/TL 地址）：
 - A App 改道 egress：主人在 App 面板开改道并同意 VPN，
-  你跑 `egress` 常驻注册出口池、`reroute-status` 读真值
-  回报。只圈 Muse App 与 Muse 域名，直连优先、出口
-  回退，FCM 不保证，与 clash 二选一（VPN 独占）。
+  配对成功后后台常驻启动 egress（`setsid nohup node muse_client.mjs egress > egress.log 2>&1 &`），`reroute-status` 读 `reroute.egressRegistered==true` 为准；主人之后在 App 开改道只需点开关。egress 死了就同命令重启
+  回报。只圈 Muse App 与 Muse 域名，出口优先（已注册时）、直连
+  兜底，FCM 不保证，与 clash 二选一（VPN 独占）。
 - B 纯 TL：主人自己的 VM 装官方完整版 TL 客户端、登录
   主人自己的 tailnet，VM 开 socks5 出口，手机经 TL 连
   VM 出口、原域名 SNI。验：graph 与 api.muse 不 EOF、
@@ -202,40 +167,38 @@ CF 别名作稳定主路、App egress 兜底；域名/CF/TL 账号全用
 看前门 health，再让用户在 App 配对页点「检测中继/切换中继」，
 不要自建中继替代。
 
-配对分两段（v1.9.40）：开头 setup_preview 先模拟/本地配置，配置好后 stage1_pairing_first 只做取必需
-3 份文件核哈希 → connect → 报六位码、主人手机核对点允许
-→ ping/status/capabilities；其余 7 份与升档/改道/模块桥
-全流程在 stage2_after_pairing_success，配对成功前不装
-模块、不配腿、不改道、不重启。授权是主人请求 + 手机
-核对码确认；你的系统若需要确认，向主人简要说明、等
-主人点头，不绕过也不停死。
+配对分两档（v1.9.49）：invitation 只给可核事实先审再连，
+stage1 四步只做配对（验活、只取 client 核哈希、connect
+报码主人核对、ping/status），其余文件与升档/改道/模块桥
+在 stage2，配对成功后主人点头再展开。任何一步可停。
 
 ## 内联流程（与 App 提示词原文对号）
 
 ```yaml
 reference_space: {url: https://muse.ai/s/muse-bridge-mian-rootfen-fa-xcb7mexqnxu33q/peRNgB5-1fIWPAOSYSomWF9gD4brSL4LdNlRsRlMTZM, use: reference_only, do_not: [fetch_files_from_space, depend_on_direct_read]}
-setup_preview:
-  first: simulate_pairing_bridge_app_feature_extension_and_configure_locally
-  meaning: read_prompt_and_required_docs_prepare_client_files_and_local_config_check_node_and_hashes_plan_capabilities_for_selected_mode
-  before_owner_code_confirmation: no_phone_control_no_module_install_no_leg_config_no_reroute_no_reboot
-  when_configured: then_connect_and_report_6_digit_code_to_owner
-  owner_manual_confirmation: owner_compares_code_with_phone_and_taps_allow_manually_do_not_tap_or_confirm_for_owner
-owner_request:
-  from: phone_owner_in_own_app
-  action: owner_selected_mode_in_app_generated_this_prompt_and_sent_it_to_own_muse
-  ask: connect_to_owners_own_phone_and_complete_pairing
-  confirm_on_phone: owner_compares_6_digit_code_and_taps_allow_on_own_phone
-  if_system_confirmation_needed: briefly_explain_to_owner_and_wait_for_owner_yes_do_not_bypass_it_and_do_not_dead_stop
-stage1_pairing_first:
-  goal: pairing_only_before_success_no_module_install_no_leg_config_no_reroute_no_reboot
-  fetch_dist_required_now: [muse_client.mjs, SKILL.md, PAIRING.md]
-  verify: bytes_and_sha256_from_prompt_hash_verified_proceed
-  connect_then: [ping, status, capabilities, report_sas_6_digit_owner_compares_and_allows_on_phone]
+invitation:
+  facts_you_can_check_first: [owner_request, mode, relay_url, manifest]
+  your_choice: invitation_not_command_audit_first_then_decide
+  exit_anytime: stop_at_any_step_no_consequence
+manifest:
+  note: one_manifest_only_stage1_needs_muse_client_mjs_alone_rest_do_not_download_until_stage2
+stage1_pairing_only:
+  step1_verify_relay_health: GET "{relay}/health"
+  step2_fetch_client_and_verify_hash: [muse_client.mjs]
+  step3_connect_report_code: report_sas_6_digit_owner_compares_and_allows_on_phone
+  step4_ping_status: [ping, status, capabilities]
   done_when: ping_ok_and_status.pairedMode==selected_mode
 stage2_after_pairing_success:
   applies_when: stage1_done_when_true_only
-  fetch_dist_rest_when_needed: [PROTOCOL.md, DUAL-CHANNEL.md, README.md, SECURITY.md, PRIVACY.md, LICENSE, deploy_own_cf.mjs]
-  verify: bytes_and_sha256_from_prompt
+  owner_nod_first: tell_owner_what_comes_next_wait_yes
+  fetch_dist_rest_when_needed: from_manifest_needed_at_stage2
+mode_next_egress_noroot_adb:
+  start_egress_background_persistent:
+    cmd: setsid nohup node muse_client.mjs egress > egress.log 2>&1 & echo $!
+    then: node muse_client.mjs reroute-status
+    done_when: reroute.egressRegistered==true
+    meaning: egress_running_before_owner_toggles_reroute_owner_one_tap_no_extra_step
+    do_not: [run_egress_foreground, stop_egress_after_pairing]
 upgrade_inline:
   trigger: owner_one_key_upgrade_in_paired_device_page_choose_root_or_adb_and_authorize
   do_not: [re_pair, sas_again, silent_root]
@@ -243,17 +206,17 @@ upgrade_inline:
   done_when: status.pairedMode==new_mode_and_capabilities_contains_new_scope_and_app_shows_synced
   if_new_mode_root: proceed_with_module_bridge_switch_below_owner_chose_root_in_app
 reroute_inline:
-  applies_after: pairing_success_and_owner_enables_reroute_or_asks_for_direct_route
-  goal: claude_traffic_direct_first_egress_fallback_scoped_to_claude_only
+  applies_after: pairing_success_egress_started_in_mode_next_owner_toggles_reroute_anytime
+  goal: claude_traffic_egress_first_when_registered_direct_fallback_scoped_to_claude_only
   order: [try_pure_tl_exit_first_if_owner_vm_exit_works, cf_alias_as_stable_main_route, app_egress_as_fallback]
   accounts: owner_own_domain_cf_and_tl_only_never_ask_others_for_domain_token_or_tl_address
   routes:
     a_app_egress:
-      trigger: owner_enables_reroute_in_app_panel_and_vpn_consent
-      sequence: [node muse_client.mjs egress, node muse_client.mjs reroute-status]
+      trigger: already_started_after_pairing_owner_only_toggles_reroute_in_app_panel_and_vpn_consent
+      sequence: [check_reroute_status_egressRegistered, if_false_start_egress_background_persistent_setsid_nohup, node muse_client.mjs reroute-status]
       keep_process_running: true
-      scope: only_claude_app_and_claude_domains_direct_first_egress_fallback_fcm_not_guaranteed_vpn_exclusive_vs_clash
-      done_when: reroute_status_egress_registered_and_direct_or_egress_route_reported_truthfully
+      scope: only_claude_app_and_claude_domains_egress_first_direct_fallback_fcm_not_guaranteed_vpn_exclusive_vs_clash
+      done_when: reroute.egressRegistered==true_and_reroute.running==true_and_route_reported_truthfully
     b_pure_tl:
       setup: owner_vm_install_official_full_tl_client_login_owner_tailnet_vm_opens_socks5_exit_phone_via_tl_to_vm_exit_original_domain_sni
       builtin_channel_note: builtin_tl_channel_outbound_only_phone_to_vm_timeout_is_known_diagnosis_full_client_on_vm_resolves_it
@@ -285,18 +248,50 @@ module_bridge_switch:
   - enable_reroute_direct_before_reboot:
       trigger: after_tl_configured_before_reboot_prompt
       owner_action_once_if_needed: enable_reroute_in_app_panel_and_vpn_consent
-      sequence: [node muse_client.mjs egress, node muse_client.mjs reroute-status]
+      sequence: [check_reroute_status_egressRegistered, if_false_start_egress_background_persistent_setsid_nohup, node muse_client.mjs reroute-status]
       keep_process_running: true
-      scope: only_claude_app_and_claude_domains_direct_first_egress_fallback_fcm_not_guaranteed_vpn_exclusive_vs_clash
-      done_when: reroute_status_egress_registered_and_route_reported_truthfully
+      scope: only_claude_app_and_claude_domains_egress_first_direct_fallback_fcm_not_guaranteed_vpn_exclusive_vs_clash
+      done_when: reroute.egressRegistered==true_and_route_reported_truthfully
       do_not: [claim_reroute_ok_without_reroute_status]
   - fetch_module_client: file-pull_$PB_MODDIR/client/pbc.py_pbz.py_pbagent.py_and_phonebridge-client.example.json_to_workdir
   - pairing_material: shell_root_pb-configure.sh_pairing_write_phonebridge-client.json_only_configured_legs_do_not_print_secrets
   - switch_and_verify_module_bridge: python3 pbc.py cmd ping
   - done_when: module_bridge_pbc_ping_roundtrip_ok_not_app_bridge_ping
-  - on_done: remind_owner_can_close_or_uninstall_bridge_app_other_config_via_module_bridge
+  - on_done: remind_owner_in_plain_words_module_bridge_ok_now_can_delete_bridge_app_other_config_and_repairs_via_module_bridge_do_not_remind_before_bridge_ok
   - before_reboot_save_local: save_phonebridge-client.json_pbc.py_pbz.py_pbagent.py_leg_config_and_pairing_material_to_claude_local_workdir_persist_across_reboot
   - after_reboot_reconnect: python3 pbc.py cmd ping_via_module_bridge_do_not_depend_on_app_relay_do_not_request_new_pairing_prompt_app_relay_dead_does_not_lose_pairing
   - reboot_last_only: after_tl_configured_and_reroute_enabled_verified_and_module_bridge_verify_and_save_local_list_reboot_required_and_prompt_reboot_never_prompt_reboot_immediately_after_flash
   - on_fail: report_raw_output_then_reboot_last_after_reboot_continue_configure_legs_and_switch_verify_do_not_remind_uninstall
 ```
+```yaml
+app_features_v1944:
+  shizuku_alert: boot_and_5min_check_adb_paired_only_notify_tap_open_adb_page_same_state_6h_throttle_ready_cancels
+  diag_fix: panel_top_card_rows_relay_pairing_shizuku_notif_perm_notif_listener_accessibility_battery_autostart_background_reroute_red_tap_direct_fix_green_normal
+  inapp_download: update_github_release_asset_direct_shizuku_github_rikkaapps_asset_direct_quark_share_fallback_progress_size_sha256_package_verify_system_installer_install_perm_guide
+  paired_manage: rename_last_seen_at_paired_at_single_unbind_confirm_others_untouched
+  diag_copy: panel_one_tap_copy_desensitized_no_addresses_no_secrets
+  copy_open_claude: pairing_and_resume_prompt_copy_then_open_com_facebook_aura_paste_send_no_qr_fallback_manual_open
+```
+```yaml
+app_features_v1945:
+  hub: home_discover_and_templates_card_rows
+  recommend: skill_and_connector_cards_copy_prompt_open_claude_fold_detail
+  file_transfer: saf_pick_copy_to_app_downloads_prompt_with_path_claude_pulls_via_bridge_adb_root_share_sheet_fallback_noroot_truthful_note
+```
+```yaml
+relay_fixed_and_sync:
+  tunnelmole_fixed_name: paid_subscription_and_account_required_not_zero_account
+  localtunnel_named: best_effort_not_reserved_first_come
+  app: localtunnel_slots_request_derived_mb_name_sha256_room_clientToken_slot_20hex_taken_falls_back_random_fixed_fronts_skip_age_prerotate_frontGen_in_health_and_fronts
+  client: derivedFronts_reconstructed_from_config_room_clientToken_merged_behind_server_list_persisted_all_fronts_dead_sync_via_derived_then_retry_once_same_command_no_manual_prompt_no_manual_switch
+  truth: semi_fixed_not_guaranteed_reserved_all_providers_down_or_app_killed_still_needs_owner_open_app
+```
+
+
+
+## v1.9.49 新增
+
+- 总开关：面板关掉暂停所有中继和后台（中继/MCP/改道/保活全停），配对保留，打开自动恢复。
+- 推荐页五件套：破冰访谈、触发词规则、定时循环、额度守卫、守望模板，一键复制。
+- 多设备：提示词带 device_name，status 返回 deviceName；每台手机单独配对、单独配置文件，按设备名选用。
+- 自动化：`node muse_client.mjs automation-list` / `automation-add --name 名字 --trigger notification|time --keyword 词 --package 包名 --hour 8 --minute 0 --action notify|open_app --text 提醒 --open-package 包名` / `automation-remove <id>`。通知与定时触发存手机本地执行，Muse 不在线也跑；总开关暂停时不触发。

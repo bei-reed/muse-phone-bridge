@@ -37,7 +37,8 @@ public class RerouteEngine {
     public volatile long tcpFailed;
     final UdpFactory udpFactory;
     public volatile long udpForwarded;
-    public static final String[] MUSE_DOMAINS = {"muse.ai", "meta.ai", "graph.facebook.com"};
+    public static final String[] MUSE_DOMAINS = {"muse.ai", "meta.ai",
+            "facebook.com", "fbcdn.net", "meta.com"};
     public static final byte[] TUN_IP = {10, 88, 0, 2};
     public static final byte[] DNS_IP = {10, 88, 0, 1};
     final SecureRandom rnd = new SecureRandom();
@@ -265,7 +266,7 @@ public class RerouteEngine {
         ByteArrayOutputStream byteArrayOutputStream = new ByteArrayOutputStream();
         byteArrayOutputStream.write(bArr, i, 2);
         byteArrayOutputStream.write(129);
-        byteArrayOutputStream.write(128);
+        byteArrayOutputStream.write(128 | (bArr[i + 2] & 1));
         byteArrayOutputStream.write(0);
         byteArrayOutputStream.write(1);
         byteArrayOutputStream.write(0);
@@ -300,6 +301,8 @@ public class RerouteEngine {
     static class UdpNat {
         UdpChannel channel;
         volatile long lastUse = System.currentTimeMillis();
+        volatile byte[] lastDstIp;
+        volatile int lastDstPort;
 
         UdpNat() {
         }
@@ -326,7 +329,11 @@ public class RerouteEngine {
             }
             return;
         }
-        if (i == 4 && iU17 == 443 && isFakeIp(ipInt(bArr2)) && (strDomainForFake = domainForFake(ipInt(bArr2))) != null && isMuseHost(strDomainForFake)) {
+        // Only the Muse app is captured, so dropping UDP/443 here
+        // forces that app alone from QUIC to TCP, where DNS fake-IP
+        // or SNI can classify the connection. Real-IP QUIC (DoH /
+        // cached DNS) otherwise bypasses reroute entirely.
+        if (iU17 == 443) {
             this.quicDropped++;
             return;
         }
@@ -357,6 +364,8 @@ public class RerouteEngine {
             }
         }
         udpNat.lastUse = System.currentTimeMillis();
+        udpNat.lastDstIp = bArr2;
+        udpNat.lastDstPort = iU17;
         if (i == 4 && isFakeIp(ipInt(bArr2))) {
             String strDomainForFake2 = domainForFake(ipInt(bArr2));
             if (strDomainForFake2 == null) {
@@ -399,7 +408,11 @@ public class RerouteEngine {
     public void onUdpReply(UdpNat udpNat, int i, byte[] bArr, int i2, byte[] bArr2, int i3, byte[] bArr3, int i4, int i5) {
         udpNat.lastUse = System.currentTimeMillis();
         byte[] bArrCopyOfRange = Arrays.copyOfRange(bArr3, i4, i4 + i5);
-        this.sink.write(buildUdp(i, bArr2, bArr, i3, i2, bArrCopyOfRange, 0, bArrCopyOfRange.length));
+        // Reply source must be the address the app sent to (fake IP),
+        // not the real upstream IP, or connected UDP drops it.
+        byte[] srcIp = udpNat.lastDstIp != null ? udpNat.lastDstIp : bArr2;
+        int srcPort = udpNat.lastDstIp != null ? udpNat.lastDstPort : i3;
+        this.sink.write(buildUdp(i, srcIp, bArr, srcPort, i2, bArrCopyOfRange, 0, bArrCopyOfRange.length));
     }
 
     static class Seg {
@@ -419,10 +432,14 @@ public class RerouteEngine {
         long createdAt;
         final byte[] dstIp;
         final int dstPort;
-        final String host;
+        String host;
         final String key;
         long lastActivity;
-        final boolean muse;
+        boolean muse;
+        boolean sniffPending = false;
+        boolean synAckSent = false;
+        int clientWs = 0;
+        final ByteArrayOutputStream sniffBuf = new ByteArrayOutputStream();
         long ourIsn;
         long rcvNext;
         long sndNext;
@@ -504,7 +521,8 @@ public class RerouteEngine {
                 RerouteEngine.this.bytesDown += j;
                 this.pendingDown.add(Arrays.copyOfRange(bArr, i, i2 + i));
                 this.pendingDownBytes += j;
-                flushDown();
+                if (this.pendingDownBytes > 8 * 1024 * 1024) { kill(true); return; }
+                if (this.established) flushDown();
             }
         }
 
@@ -521,16 +539,18 @@ public class RerouteEngine {
 
         synchronized void flushDown() {
             while (!this.pendingDown.isEmpty()) {
-                long jMax = Math.max(65536L, this.clientWindow) - (this.sndNext - this.sndUnacked);
+                long jMax = Math.max(65536L, ((long) this.clientWindow) << this.clientWs) - (this.sndNext - this.sndUnacked);
                 if (jMax <= 0) {
                     return;
                 }
-                byte[] bArrPeek = this.pendingDown.peek();
+                // Poll first, then requeue only the unsent remainder.
+                // Old code left the original chunk queued AND added
+                // the remainder, so any downstream chunk > MSS was
+                // resent forever and corrupted the TLS stream.
+                byte[] bArrPeek = this.pendingDown.poll();
                 int iMin = (int) Math.min(Math.min(bArrPeek.length, this.mss), jMax);
                 byte[] bArrCopyOfRange = Arrays.copyOfRange(bArrPeek, 0, iMin);
-                if (iMin == bArrPeek.length) {
-                    this.pendingDown.poll();
-                } else {
+                if (iMin < bArrPeek.length) {
                     this.pendingDown.addFirst(Arrays.copyOfRange(bArrPeek, iMin, bArrPeek.length));
                 }
                 long j = iMin;
@@ -569,6 +589,12 @@ public class RerouteEngine {
         }
 
         synchronized void deliverToUpstream(byte[] bArr) {
+            if (this.sniffPending) {
+                this.sniffBuf.write(bArr, 0, bArr.length);
+                RerouteEngine.this.bytesUp += (long) bArr.length;
+                RerouteEngine.this.maybeFinishSniff(this);
+                return;
+            }
             if (!this.sniChecked) {
                 this.sniChecked = true;
                 String sni = RerouteEngine.parseSni(bArr, 0, bArr.length);
@@ -618,28 +644,54 @@ public class RerouteEngine {
                 if (tcpConn != null) {
                     return;
                 }
+                boolean knownDomain = false;
                 if (i == 4 && isFakeIp(ipInt(bArr2))) {
                     String strDomainForFake = domainForFake(ipInt(bArr2));
-                    if (strDomainForFake == null) {
-                        this.sink.write(buildTcp(i, bArr2, bArr, iU17, iU16, 0L, jU32 + 1, 20, 0, null, 0, 0));
-                        return;
-                    } else {
+                    if (strDomainForFake != null) {
                         strIpStr = strDomainForFake;
                         zIsMuseHost = isMuseHost(strDomainForFake);
+                        knownDomain = true;
+                    } else {
+                        // Stale fake IP cached across a VPN restart:
+                        // do not RST. Sniff SNI/Host from the first
+                        // payload and classify by name instead.
+                        strIpStr = ipStr(bArr2);
+                        zIsMuseHost = false;
                     }
                 } else {
+                    // Real IP: system DNS was bypassed (DoH, cached
+                    // DNS, private DNS) or the app dialed an IP.
+                    // Domain split by fake-IP never sees this, so
+                    // 443/80 connections are SNI/Host-sniffed below
+                    // before any upstream is chosen.
                     strIpStr = ipStr(bArr2);
                     zIsMuseHost = false;
                 }
                 String str2 = strIpStr;
                 final TcpConn tcpConn2 = new TcpConn(i, bArr, iU16, bArr2, iU17, str2, zIsMuseHost, jU32);
                 tcpConn2.clientWindow = iU18;
+                tcpConn2.clientWs = parseWindowScale(bArr3, i2, i4);
                 tcpConn2.mss = parseMss(bArr3, i2, i4);
                 this.tcp.put(str, tcpConn2);
                 this.tcpConns++;
                 this.lastHost = str2;
                 final boolean z = iU17 == 53 && i == 4 && Arrays.equals(bArr2, DNS_IP);
-                this.exec.execute(() -> connectTcpAsync(z, tcpConn2));
+                if (!knownDomain && !z && (iU17 == 443 || iU17 == 80)) {
+                    // Answer SYN locally, buffer the first payload,
+                    // classify by SNI (443) / Host (80), only then
+                    // connect upstream. Without this, real-IP Muse
+                    // traffic was direct-only and reroute did
+                    // nothing for it.
+                    synchronized (tcpConn2) {
+                        tcpConn2.sniffPending = true;
+                        tcpConn2.established = true;
+                        tcpConn2.synAckSent = true;
+                        tcpConn2.sendPacket(18, tcpConn2.ourIsn,
+                            tcpConn2.rcvNext, null, 0, 0);
+                    }
+                } else {
+                    this.exec.execute(() -> connectTcpAsync(z, tcpConn2, null));
+                }
                 return;
             }
             if (tcpConn == null) {
@@ -708,7 +760,7 @@ public class RerouteEngine {
     }
 
     /* JADX INFO: Access modifiers changed from: private */
-    public void connectTcpAsync(boolean z, TcpConn tcpConn) {
+    public void connectTcpAsync(boolean z, TcpConn tcpConn, byte[] initial) {
         try {
             Upstream upstreamDnsTcpUpstream = z ? dnsTcpUpstream(tcpConn) : this.connector.connect(tcpConn.host, tcpConn.dstPort, tcpConn.muse, tcpConn);
             synchronized (tcpConn) {
@@ -725,7 +777,14 @@ public class RerouteEngine {
                     this.tcpDirect++;
                 }
                 this.lastRoute = upstreamDnsTcpUpstream.route();
-                tcpConn.sendPacket(18, tcpConn.ourIsn, tcpConn.rcvNext, null, 0, 0);
+                this.lastHost = tcpConn.host;
+                if (!tcpConn.synAckSent) {
+                    tcpConn.synAckSent = true;
+                    tcpConn.sendPacket(18, tcpConn.ourIsn, tcpConn.rcvNext, null, 0, 0);
+                }
+                if (initial != null && initial.length > 0)
+                    upstreamDnsTcpUpstream.write(initial, 0, initial.length);
+                tcpConn.flushDown();
             }
         } catch (Exception e) {
             this.tcpFailed++;
@@ -735,6 +794,75 @@ public class RerouteEngine {
                 tcpConn.kill(true);
             }
         }
+    }
+
+
+    /** First payload of a real-IP 443/80 connection arrived: classify
+     *  by SNI / Host, then connect upstream and replay the buffer.
+     *  Muse names go through the connector as muse=true (egress
+     *  first when registered); anything else keeps the original IP
+     *  as host so direct dialing is unchanged. */
+    void maybeFinishSniff(TcpConn tcpConn) {
+        byte[] buf = tcpConn.sniffBuf.toByteArray();
+        String name = null;
+        boolean decided = false;
+        if (tcpConn.dstPort == 443) {
+            if (buf.length >= 5 && (buf[0] & 255) == 22) {
+                int recLen = u16(buf, 3) + 5;
+                if (buf.length >= recLen) {
+                    name = parseSni(buf, 0, recLen);
+                    decided = true;
+                } else if (buf.length >= 16384) {
+                    decided = true;
+                }
+            } else if (buf.length >= 5) {
+                decided = true; // not TLS: leave as direct IP
+            }
+        } else if (tcpConn.dstPort == 80) {
+            String head = new String(buf, StandardCharsets.ISO_8859_1);
+            int end = head.indexOf("\r\n\r\n");
+            if (end >= 0 || buf.length >= 16384) {
+                decided = true;
+                for (String line : head.split("\r\n")) {
+                    if (line.toLowerCase(Locale.US).startsWith("host:")) {
+                        name = line.substring(5).trim().toLowerCase(Locale.US);
+                        int colon = name.indexOf(':');
+                        if (colon > 0) name = name.substring(0, colon);
+                        break;
+                    }
+                }
+            }
+        } else {
+            decided = true;
+        }
+        if (!decided) return;
+        tcpConn.sniffPending = false;
+        tcpConn.sniChecked = true;
+        if (name != null && !name.isEmpty()) {
+            this.lastHost = name;
+            if (isMuseHost(name)) {
+                tcpConn.host = name;
+                tcpConn.muse = true;
+            }
+        }
+        byte[] initial = buf;
+        this.exec.execute(() -> connectTcpAsync(false, tcpConn, initial));
+    }
+
+    static int parseWindowScale(byte[] bArr, int i, int i2) {
+        int i6 = i + 20;
+        int i7 = i + i2;
+        while (i6 < i7 && (bArr[i6] & 255) != 0) {
+            int kind = bArr[i6] & 255;
+            if (kind == 1) { i6++; continue; }
+            if (i6 + 1 >= i7) break;
+            int len = bArr[i6 + 1] & 255;
+            if (len < 2 || i6 + len > i7) break;
+            if (kind == 3 && len == 3)
+                return Math.min(14, bArr[i6 + 2] & 255);
+            i6 += len;
+        }
+        return 0;
     }
 
     Upstream dnsTcpUpstream(final TcpConn tcpConn) {
@@ -956,7 +1084,7 @@ public class RerouteEngine {
 
     static byte[] buildTcp(int i, byte[] bArr, byte[] bArr2, int i2, int i3, long j, long j2, int i4, int i5, byte[] bArr3, int i6, int i7) {
         boolean z = (i4 & 2) != 0;
-        int i8 = z ? 24 : 20;
+        int i8 = z ? 32 : 20;
         int i9 = i8 + i7;
         byte[] bArr4 = new byte[i9];
         bArr4[0] = (byte) (i2 >> 8);
@@ -970,10 +1098,12 @@ public class RerouteEngine {
         bArr4[14] = (byte) (i5 >> 8);
         bArr4[15] = (byte) i5;
         if (z) {
-            bArr4[20] = 2;
-            bArr4[21] = 4;
-            bArr4[22] = 5;
-            bArr4[23] = 120;
+            // MSS 1400, window scale 7 (advertised 65535 << 7),
+            // SACK permitted, NOP padding. Without window scaling
+            // one connection was capped at 64KB per mux RTT.
+            bArr4[20] = 2; bArr4[21] = 4; bArr4[22] = 5; bArr4[23] = 120;
+            bArr4[24] = 3; bArr4[25] = 3; bArr4[26] = 7; bArr4[27] = 1;
+            bArr4[28] = 4; bArr4[29] = 2; bArr4[30] = 1; bArr4[31] = 1;
         }
         if (i7 > 0) {
             System.arraycopy(bArr3, i6, bArr4, i8, i7);

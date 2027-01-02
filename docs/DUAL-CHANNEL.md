@@ -20,7 +20,7 @@ App 分工：配对只在「配对」页（选模式、开通、一步生成配�
   不要让用户填地址。
 
 ## 通道二：升 root 后桥模块三条腿
-root 后 App 内置 phonebridge 1.2.100-clean 原包直装
+root 后 App 内置 phonebridge 1.2.105-clean 原包直装
 （install-module-builtin，不下载、不核 MD5、不自动重启）。
 先热加载配三条腿（CF/TL/日历免中转，配好任意一条可用），
 不能热加载的列需重启清单，重启后经桥续配。桥模块通道
@@ -28,9 +28,9 @@ ping/命令往返真通后，才可提醒关闭/卸载桥 App；桥未通
 不许提醒卸载。细节见 SKILL.md 与模块包 README-CONFIGURE.md。
 
 ## 改道出口
-改道开关在 App「面板」；你侧跑 `egress` 常驻注册出口，
+改道开关在 App「面板」；配对成功后你侧后台常驻启动 `egress` 注册出口（setsid nohup，不要前台跑），
 `reroute-status` 读真值。只圈 Muse、FCM 不保证、
-与 clash 二选一。egress 未注册时直连优先、出口不可用
+与 clash 二选一。egress 未注册时只直连、出口不可用
 如实报。
 
 ## 固定地址兜底（可选，后续）

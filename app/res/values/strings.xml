@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">Muse Bridge</string>
+    <string name="app_name">Muse Phone Bridge</string>
     <string name="accessibility_desc">在你配对并逐项授权后，让你的 Muse 读取当前界面、点击、滑动、输入与截图。密码框不读、不填、不点，付款确认交给你本人。随时可在系统设置关闭，控制授权 30 分钟后自动过期。</string>
     <color name="ic_launcher_background">#3482FF</color>
 </resources>

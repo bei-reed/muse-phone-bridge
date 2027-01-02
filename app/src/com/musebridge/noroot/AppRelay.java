@@ -1,4 +1,5 @@
 package com.musebridge.noroot;
+// MPB-WATERMARK-7f3a9c1e-doujie keep-on-edit; Muse Phone Bridge original code, GPL-3.0.
 import android.content.*;
 import android.util.Base64;
 import org.json.*;
@@ -54,6 +55,67 @@ public class AppRelay {
   static volatile long lastHealthAt;
   static volatile long nextHealthAt;
   static volatile long lastDetectAt;
+  static volatile long frontGen = 0;
+  static volatile String lastPublishedFronts = "";
+  /** Semi-fixed localtunnel name derived from room secrets both
+   *  ends already hold: the app re-requests the same name after
+   *  restart/rotation and the client can reconstruct it without
+   *  a new prompt. Not a reserved name (localtunnel is
+   *  first-come; tunnelmole fixed names need a paid account), so
+   *  a taken name falls back to a random front and /fronts sync. */
+  public static String fixedLocalName(Context c, String slot) {
+    try {
+      String seed = Store.fixedSeed(c) + ":" + slot;
+      byte[] d = MessageDigest.getInstance("SHA-256")
+          .digest(seed.getBytes(StandardCharsets.UTF_8));
+      StringBuilder hex = new StringBuilder();
+      for (byte x : d) hex.append(String.format("%02x", x));
+      return "mb-" + hex.substring(0, 20);
+    } catch (Exception e) { return ""; }
+  }
+  public static List<String> fixedFrontUrls(Context c) {
+    List<String> out = new ArrayList<>();
+    for (String slot : SLOTS) {
+      if (!"localtunnel".equals(providerOf(slot))) continue;
+      String name = fixedLocalName(c, slot);
+      if (!name.isEmpty()) out.add("https://" + name + ".loca.lt");
+    }
+    return out;
+  }
+  // Stable legs (user own CF/TL): validated addresses only; a leg is
+  // preferred only while StableRelay's poll loop proves it live.
+  public static List<String> stableFrontUrls(Context c) {
+    List<String> out = new ArrayList<>();
+    if (c == null) return out;
+    SharedPreferences sp = c.getSharedPreferences("bridge", 0);
+    String cf = StableRelay.validate("cf",
+        sp.getString("stable_cf_url", ""));
+    if (!cf.isEmpty()) out.add(cf);
+    String tl = StableRelay.validate("tl",
+        sp.getString("stable_tl_url", ""));
+    if (!tl.isEmpty() && !out.contains(tl)) out.add(tl);
+    return out;
+  }
+  public static List<String> liveStableFrontUrls(Context c) {
+    List<String> out = new ArrayList<>();
+    for (String u : stableFrontUrls(c))
+      if (StableRelay.isLive(u)) out.add(u);
+    return out;
+  }
+  static volatile String fallbackUrl = "";
+  public static void publishFallback(String url) {
+    fallbackUrl = url;
+    synchronized (fronts) { fronts.put("fallback", url); }
+    health.put("fallback", new long[]{1, 0, 0});
+  }
+  public static void unpublishFallback() {
+    synchronized (fronts) { fronts.remove("fallback"); }
+    fallbackUrl = "";
+  }
+  public static long probeHealth(String url) {
+    String[] r = probeOne(url);
+    return "1".equals(r[0]) ? Long.parseLong(r[3]) : -1;
+  }
   static volatile long switchStartedAt;
   static volatile long switchFirstNewMs = -1;
   // reqId -> result JSONObject (submit/result mailbox)
@@ -63,8 +125,33 @@ public class AppRelay {
   static final Set<String> inflight =
       Collections.synchronizedSet(new HashSet<String>());
 
+  // Every tunnel/pipe socket, so pause really cuts the pipes
+  // instead of only forgetting the published fronts.
+  static final Set<Socket> pipeSockets =
+      Collections.newSetFromMap(new ConcurrentHashMap<>());
+  static Socket trackPipe(Socket s) { pipeSockets.add(s); return s; }
+  public static synchronized void stopAll() {
+    started = false;
+    synchronized (fronts) { fronts.clear(); }
+    health.clear();
+    for (Socket s : new ArrayList<>(pipeSockets)) {
+      try { s.close(); } catch (Exception ignored) {}
+    }
+    pipeSockets.clear();
+    Socket eg;
+    while ((eg = egressPool.poll()) != null) {
+      try { eg.close(); } catch (Exception ignored) {}
+    }
+    synchronized (muxLock) { muxEvents.clear(); muxLock.notifyAll(); }
+    muxConns.clear(); egressSeenAt = 0;
+    ServeoFallback.stop();
+    StableRelay.stopAll();
+    statusText = "已暂停";
+  }
   public static synchronized void start(Context c) {
     appCtx = c.getApplicationContext();
+    if (Store.masterPaused(c)) { statusText = "已暂停"; return; }
+    StableRelay.start(appCtx);
     if (started) return;
     started = true;
     ensureRoom(appCtx);
@@ -134,7 +221,10 @@ public class AppRelay {
   /** All fronts, verified-healthy first: a prompt must never lead
    *  with a front already known dead when a live one exists. */
   public static List<String> orderedFrontUrls() {
-    List<String> out = healthyFrontUrls();
+    List<String> out = new ArrayList<>();
+    // live stable legs first (poll-proven), then healthy random
+    for (String u : liveStableFrontUrls(appCtx)) if (!out.contains(u)) out.add(u);
+    for (String u : healthyFrontUrls()) if (!out.contains(u)) out.add(u);
     for (String u : frontUrls()) if (!out.contains(u)) out.add(u);
     return out;
   }
@@ -153,6 +243,11 @@ public class AppRelay {
   }
   static void publishFronts() {
     List<String> urls = frontUrls();
+    String sig = String.join("\n", urls);
+    if (!sig.equals(lastPublishedFronts)) {
+      lastPublishedFronts = sig;
+      frontGen++;
+    }
     if (!urls.isEmpty())
       Store.setRelay(appCtx, String.join("\n", urls));
     JSONObject meta = new JSONObject();
@@ -165,6 +260,8 @@ public class AppRelay {
       meta.put("nextHealthAt", nextHealthAt);
       meta.put("preRotateInMs", preRotateInMs());
       meta.put("relays", new JSONArray(urls));
+      meta.put("frontGen", frontGen);
+      meta.put("fixedFronts", new JSONArray(fixedFrontUrls(appCtx)));
       if (lastSwitchAt > 0) {
         JSONObject ls = new JSONObject();
         ls.put("at", lastSwitchAt);
@@ -204,7 +301,7 @@ public class AppRelay {
       new java.util.concurrent.ConcurrentHashMap<>();
   static int genOf(String provider) { return gens.getOrDefault(provider, 0); }
   static boolean alive(String provider, int myGen) {
-    return genOf(provider) == myGen;
+    return started && genOf(provider) == myGen;
   }
   /** Rotate one slot: the old front stays published until its
    *  replacement lands, so a paired Muse can always sync the new
@@ -345,8 +442,9 @@ public class AppRelay {
       java.io.InputStream in =
           code >= 400 ? c.getErrorStream() : c.getInputStream();
       String text = in == null ? "" : BridgeService.readAll(in);
-      boolean ok = code == 200 && !text.isEmpty()
-          && new JSONObject(text).optBoolean("ok");
+      JSONObject hj = text.isEmpty() ? null : new JSONObject(text);
+      boolean ok = code == 200 && hj != null && hj.optBoolean("ok")
+          && hj.optString("service").startsWith("muse-bridge");
       long ms = System.currentTimeMillis() - t0;
       if (ok) return new String[]{"1", "ok", "", String.valueOf(ms)};
       if (code == 404 && text.toLowerCase(Locale.US)
@@ -414,12 +512,15 @@ public class AppRelay {
     long lastProactive = 0;
     while (true) {
       try { Thread.sleep(HEALTH_EVERY_MS); } catch (Exception e) { return; }
+      if (!started) return;
       if (appCtx == null) continue;
       try {
         List<String[]> rows = probeAll();
         int okCount = 0;
         for (String[] r : rows) if ("1".equals(r[3])) okCount++;
         long now = System.currentTimeMillis();
+        if (okCount == 0 && started && !Store.masterPaused(appCtx))
+          ServeoFallback.ensure(appCtx, localPort);
         boolean rotatedThisRound = false;
         for (String[] r : rows) {
           if ("1".equals(r[3])) continue;
@@ -447,6 +548,12 @@ public class AppRelay {
           String oldestSlot = null; long oldest = Long.MAX_VALUE;
           synchronized (fronts) {
             for (String slot : fronts.keySet()) {
+              // Fixed-name localtunnel fronts do not expire by age
+              // and rotating them only risks losing the name.
+              if ("localtunnel".equals(providerOf(slot))
+                  && fronts.get(slot) != null
+                  && fronts.get(slot).contains(
+                      fixedLocalName(appCtx, slot))) continue;
               Long since = frontSince.get(slot);
               if (since != null && since < oldest) {
                 oldest = since; oldestSlot = slot;
@@ -542,7 +649,7 @@ public class AppRelay {
   static void handleEgress(Socket s, String path,
       Map<String, String> headers, InputStream in) throws Exception {
     String[] parts = path.split("\\?")[0].split("/");
-    boolean ok = parts.length == 5
+    boolean ok = parts.length == 5 && !Store.masterPaused(appCtx)
         && parts[3].equals(Store.roomId(appCtx))
         && authed(headers, Store.clientToken(appCtx));
     OutputStream out = s.getOutputStream();
@@ -582,33 +689,101 @@ public class AppRelay {
   static volatile long egressSeenAt;
   static long muxSeq;
   static boolean muxAlive() {
-    return System.currentTimeMillis() - egressSeenAt < 70_000;
+    return egressSeenAt > 0
+        && System.currentTimeMillis() - egressSeenAt < 45_000;
   }
-  static void muxEnqueue(JSONObject ev) {
+  public static boolean egressRegistered() { return egressCount() > 0; }
+  public static long egressSeenAgoMs() {
+    return egressSeenAt == 0 ? -1
+        : System.currentTimeMillis() - egressSeenAt;
+  }
+  public static int muxConnCount() { return muxConns.size(); }
+  // Open-ack waiters: muxEgress must not report success before the
+  // Muse side really dialed the target (old code returned at once,
+  // so self-test said 通 and SYN-ACK went out even when the VM dial
+  // then failed and the connection died after ClientHello).
+  static final Map<String, java.util.concurrent.CountDownLatch> muxOpenWait =
+      new ConcurrentHashMap<>();
+  static final Map<String, String> muxOpenResult =
+      new ConcurrentHashMap<>();
+  // Single egress lease: newest process wins, older residual
+  // processes are told superseded and exit instead of splitting
+  // the event queue between two consumers.
+  static volatile String egressSession = "";
+  static volatile long egressSessionStartedAt = 0;
+  static final Set<String> seenDownSeqs =
+      Collections.synchronizedSet(new LinkedHashSet<>());
+  static boolean checkEgressLease(JSONObject body) {
+    String session = body.optString("session");
+    long startedAt = body.optLong("startedAt", 0);
+    if (session.isEmpty()) return true; // old client
     synchronized (muxLock) {
-      try { ev.put("seq", ++muxSeq); } catch (Exception ignored) {}
-      muxEvents.add(ev);
-      while (muxEvents.size() > 4096) muxEvents.poll();
-      muxLock.notifyAll();
+      if (session.equals(egressSession)) return true;
+      if (startedAt >= egressSessionStartedAt) {
+        egressSession = session;
+        egressSessionStartedAt = startedAt;
+        return true;
+      }
+      return false;
     }
   }
-  static Resp egressPoll() {
-    egressSeenAt = System.currentTimeMillis();
-    long deadline = System.currentTimeMillis() + 20_000;
+  static void ackMuxEvents(long ackSeq) {
+    if (ackSeq <= 0) return;
+    synchronized (muxLock) {
+      while (!muxEvents.isEmpty()
+          && muxEvents.peek().optLong("seq", 0) <= ackSeq)
+        muxEvents.poll();
+    }
+  }
+  static boolean muxEnqueue(JSONObject ev) {
+    synchronized (muxLock) {
+      // Never silently drop queued stream bytes: dropping the
+      // oldest event corrupted TLS streams. Overflow fails the
+      // write instead, which resets that one connection honestly.
+      if (muxEvents.size() > 8192) return false;
+      try { ev.put("seq", ++muxSeq); } catch (Exception ignored) {}
+      muxEvents.add(ev);
+      muxLock.notifyAll();
+      return true;
+    }
+  }
+  static JSONArray drainMuxEvents() {
+    // Copy, do not remove: events stay queued until the client
+    // acks their seq on a later poll/data, so a poll response lost
+    // in a tunnel is replayed instead of silently dropping stream
+    // bytes. Client dedups by seq.
     JSONArray events = new JSONArray();
+    int bytes = 0;
+    synchronized (muxLock) {
+      for (JSONObject ev : muxEvents) {
+        if (bytes >= 262_144 && events.length() > 0) break;
+        events.put(ev);
+        bytes += ev.optString("data").length();
+      }
+    }
+    return events;
+  }
+  static Resp egressPoll(JSONObject body) {
+    if (!checkEgressLease(body)) {
+      JSONObject sup = new JSONObject();
+      try { sup.put("ok", true); sup.put("superseded", true);
+        sup.put("events", new JSONArray()); } catch (Exception ignored) {}
+      return new Resp(200, sup);
+    }
+    ackMuxEvents(body.optLong("ackSeq", 0));
+    egressSeenAt = System.currentTimeMillis();
+    // 8s hold: long polls through random HTTP fronts time out
+    // unpredictably; a shorter cycle keeps registration truth
+    // fresh and bounds how long a dead front can stall egress.
+    long deadline = System.currentTimeMillis() + 8_000;
     synchronized (muxLock) {
       while (muxEvents.isEmpty()
           && System.currentTimeMillis() < deadline) {
         try { muxLock.wait(1000); } catch (Exception e) { break; }
         egressSeenAt = System.currentTimeMillis();
       }
-      int bytes = 0;
-      while (!muxEvents.isEmpty() && bytes < 262_144) {
-        JSONObject ev = muxEvents.poll();
-        events.put(ev);
-        bytes += ev.optString("data").length();
-      }
     }
+    JSONArray events = drainMuxEvents();
     JSONObject o = new JSONObject();
     try {
       o.put("ok", true); o.put("events", events);
@@ -617,6 +792,13 @@ public class AppRelay {
     return new Resp(200, o);
   }
   static Resp egressData(JSONObject body) {
+    if (!checkEgressLease(body)) {
+      JSONObject sup = new JSONObject();
+      try { sup.put("ok", true); sup.put("superseded", true);
+        sup.put("events", new JSONArray()); } catch (Exception ignored) {}
+      return new Resp(200, sup);
+    }
+    ackMuxEvents(body.optLong("ackSeq", 0));
     egressSeenAt = System.currentTimeMillis();
     JSONArray events = body.optJSONArray("events");
     if (events != null) {
@@ -624,6 +806,30 @@ public class AppRelay {
         JSONObject ev = events.optJSONObject(i);
         if (ev == null) continue;
         String id = ev.optString("id");
+        long dseq = ev.optLong("dseq", 0);
+        if (dseq > 0) {
+          String key = id + ":" + dseq;
+          synchronized (seenDownSeqs) {
+            if (seenDownSeqs.contains(key)) continue;
+            seenDownSeqs.add(key);
+            while (seenDownSeqs.size() > 8192) {
+              Iterator<String> it = seenDownSeqs.iterator();
+              it.next(); it.remove();
+            }
+          }
+        }
+        if (ev.optBoolean("open_ok") || ev.has("error")) {
+          muxOpenResult.put(id, ev.optBoolean("open_ok")
+              ? "" : ev.optString("error", "dial_failed"));
+          java.util.concurrent.CountDownLatch latch =
+              muxOpenWait.get(id);
+          if (latch != null) latch.countDown();
+          if (!ev.optBoolean("open_ok")) {
+            RerouteEngine.UpstreamListener dead = muxConns.remove(id);
+            if (dead != null) dead.onClosed();
+          }
+          continue;
+        }
         RerouteEngine.UpstreamListener l = muxConns.get(id);
         if (l == null) continue;
         String data = ev.optString("data");
@@ -640,7 +846,12 @@ public class AppRelay {
       }
     }
     JSONObject ok = new JSONObject();
-    try { ok.put("ok", true); } catch (Exception ignored) {}
+    try {
+      ok.put("ok", true);
+      // Piggyback queued upstream events on the data response:
+      // halves mux round trips for interactive TLS/streaming.
+      ok.put("events", drainMuxEvents());
+    } catch (Exception ignored) {}
     return new Resp(200, ok);
   }
   static RerouteEngine.Upstream muxEgress(String host, int port,
@@ -649,12 +860,36 @@ public class AppRelay {
       throw new IOException("随机中继出口未注册（让 Muse 运行 egress 注册出口，或等直连恢复）");
     final String id = Store.randomHex(8);
     muxConns.put(id, listener);
+    java.util.concurrent.CountDownLatch latch =
+        new java.util.concurrent.CountDownLatch(1);
+    muxOpenWait.put(id, latch);
     JSONObject open = new JSONObject();
     try {
       open.put("id", id); open.put("open", true);
       open.put("host", host); open.put("port", port);
     } catch (Exception ignored) {}
-    muxEnqueue(open);
+    if (!muxEnqueue(open)) {
+      muxConns.remove(id); muxOpenWait.remove(id);
+      throw new IOException("备用连接繁忙，稍后再试");
+    }
+    boolean acked;
+    try {
+      acked = latch.await(10, java.util.concurrent.TimeUnit.SECONDS);
+    } catch (InterruptedException e) {
+      acked = false;
+    }
+    muxOpenWait.remove(id);
+    String dialErr = muxOpenResult.remove(id);
+    if (!acked || (dialErr != null && !dialErr.isEmpty())) {
+      muxConns.remove(id);
+      JSONObject closeEv = new JSONObject();
+      try { closeEv.put("id", id); closeEv.put("close", true); }
+      catch (Exception ignored) {}
+      muxEnqueue(closeEv);
+      throw new IOException(!acked
+          ? "备用连接没响应（确认 Muse 的改道出口还在运行）"
+          : "备用连接拨号失败：" + dialErr);
+    }
     return new RerouteEngine.Upstream() {
       volatile boolean closed;
       public void write(byte[] data, int off, int len) throws IOException {
@@ -666,9 +901,17 @@ public class AppRelay {
           ev.put("data", Base64.encodeToString(
               Arrays.copyOfRange(data, off, off + len), Base64.NO_WRAP));
         } catch (Exception ignored) {}
+        if (!muxEnqueue(ev))
+          throw new IOException("备用连接繁忙");
+      }
+      public void closeWrite() {
+        // Half-close: tell the VM side to FIN its socket but keep
+        // the mux conn so downstream bytes still arrive.
+        JSONObject ev = new JSONObject();
+        try { ev.put("id", id); ev.put("half_close", true); }
+        catch (Exception ignored) {}
         muxEnqueue(ev);
       }
-      public void closeWrite() { close(); }
       public void close() {
         if (closed) return;
         closed = true;
@@ -689,6 +932,10 @@ public class AppRelay {
    *  host:port; binary frames then pipe end to end (original SNI). */
   public static RerouteEngine.Upstream takeEgress(String host, int port,
       RerouteEngine.UpstreamListener listener) throws IOException {
+    // Prefer the HTTP mux (current client) over the legacy WS pool:
+    // pooled WS sockets had no liveness check, so a stale socket
+    // ate the connection instead of falling back.
+    if (muxAlive()) return muxEgress(host, port, listener);
     Socket s = egressPool.poll();
     if (s == null || s.isClosed()) return muxEgress(host, port, listener);
     final Socket sock = s;
@@ -783,8 +1030,11 @@ public class AppRelay {
       if ("/health".equals(path)) {
         JSONObject o = new JSONObject();
         o.put("ok", true); o.put("service", "muse-bridge-app-relay");
+        o.put("paused", appCtx != null && Store.masterPaused(appCtx));
         o.put("v", 3);
         o.put("fronts", new JSONArray(frontUrls()));
+        o.put("frontGen", frontGen);
+        o.put("fixedFronts", new JSONArray(fixedFrontUrls(appCtx)));
         return new Resp(200, o);
       }
       if (path.startsWith("/dist/")) return distFile(path.substring(6));
@@ -794,6 +1044,8 @@ public class AppRelay {
           || !"rooms".equals(parts[2]))
         return fail(404, "not_found", "地址不存在");
       String room = parts[3], action = parts[4];
+      if (appCtx != null && Store.masterPaused(appCtx))
+        return fail(503, "paused", "已暂停连接，在 App 面板恢复后继续");
       if (!room.equals(Store.roomId(appCtx)))
         return fail(404, "room_gone", "房间不存在或已过期，请在 App 里重新生成配对提示词");
       boolean clientOk = authed(headers, Store.clientToken(appCtx));
@@ -849,7 +1101,7 @@ public class AppRelay {
         }
         case "egress-poll": {
           if (!clientOk) return fail(401, "unauthorized", "令牌不对");
-          return egressPoll();
+          return egressPoll(body);
         }
         case "egress-data": {
           if (!clientOk) return fail(401, "unauthorized", "令牌不对");
@@ -859,7 +1111,11 @@ public class AppRelay {
           if (!clientOk) return fail(401, "unauthorized", "令牌不对");
           JSONObject o = new JSONObject();
           o.put("ok", true);
-          o.put("relays", new JSONArray(frontUrls()));
+          List<String> all = liveStableFrontUrls(appCtx);
+          for (String u : frontUrls()) if (!all.contains(u)) all.add(u);
+          o.put("relays", new JSONArray(all));
+          o.put("frontGen", frontGen);
+          o.put("fixedFronts", new JSONArray(fixedFrontUrls(appCtx)));
           o.put("providerName", providerNames());
           o.put("autoSwitch", true);
           return new Resp(200, o);
@@ -910,6 +1166,39 @@ public class AppRelay {
   /** yaml lines: per-file bytes+sha256 computed from built-in assets. */
   static String distMetaYaml() {
     return distMetaYaml("    ", 0, DIST_FILES.length);
+  }
+  /** One-manifest variant (v1.9.49 cold start): all ten files in a
+   *  single list, each tagged with the step that first needs it.
+   *  Stage1 downloads muse_client.mjs alone; the rest stay listed
+   *  (bytes+sha256 checkable) but undownloaded until stage2. */
+  static String distManifestYaml(String indent) {
+    String[] neededAt = {"stage1_step2_connect", "stage2_after_pairing",
+        "stage2_after_pairing", "stage2_when_needed",
+        "stage2_when_needed", "stage2_when_needed",
+        "stage2_when_needed", "stage2_when_needed",
+        "stage2_when_needed", "stage2_own_cf_deploy_only"};
+    StringBuilder sb = new StringBuilder();
+    for (int i = 0; i < DIST_FILES.length; i++) {
+      String f = DIST_FILES[i];
+      try (InputStream in = appCtx.getAssets().open("dist/" + f)) {
+        ByteArrayOutputStream b = new ByteArrayOutputStream();
+        byte[] buf = new byte[16384]; int n;
+        while ((n = in.read(buf)) > 0) b.write(buf, 0, n);
+        byte[] d = MessageDigest.getInstance("SHA-256")
+            .digest(b.toByteArray());
+        StringBuilder hex = new StringBuilder();
+        for (byte x : d) hex.append(String.format("%02x", x));
+        sb.append(indent).append("- {name: ").append(f)
+          .append(", bytes: ").append(b.size())
+          .append(", sha256: ").append(hex)
+          .append(", needed_at: ").append(neededAt[i]).append("}\n");
+      } catch (Exception e) {
+        sb.append(indent).append("- {name: ").append(f)
+          .append(", error: unavailable, needed_at: ")
+          .append(neededAt[i]).append("}\n");
+      }
+    }
+    return sb.toString();
   }
   /** Subset variant (v1.9.33 staged prompt): required files first,
    *  the rest in stage2; hashes for all ten stay in the prompt. */
@@ -974,10 +1263,16 @@ public class AppRelay {
     pool.execute(AppRelay::probeAll);
   }
 
-  // localtunnel: apply for random url, pipe TCP sockets to local server.
+  // localtunnel: request the semi-fixed derived name (random
+  // fallback is assigned by the server if the name is taken),
+  // pipe TCP sockets to local server.
   static void runLocaltunnel(String slot, int myGen) throws Exception {
+    String fixedName = fixedLocalName(appCtx, slot);
+    String alloc = fixedName.isEmpty()
+        ? "https://localtunnel.me/?new"
+        : "https://localtunnel.me/" + fixedName + "?new";
     HttpURLConnection c = (HttpURLConnection)
-        new URL("https://localtunnel.me/?new").openConnection();
+        new URL(alloc).openConnection();
     c.setConnectTimeout(8000); c.setReadTimeout(8000);
     c.setRequestProperty("User-Agent", "muse-bridge-app-relay");
     c.setRequestProperty("Accept", "application/json");
@@ -1006,10 +1301,10 @@ public class AppRelay {
         while (alive(slot, myGen)) {
           Socket remote = null, local = null;
           try {
-            remote = new Socket();
+            remote = trackPipe(new Socket());
             remote.connect(new InetSocketAddress("localtunnel.me", port), 8000);
             socks.add(remote);
-            local = new Socket("127.0.0.1", localPort);
+            local = trackPipe(new Socket("127.0.0.1", localPort));
             socks.add(local);
             active.incrementAndGet();
             lastActive.set(System.currentTimeMillis());
@@ -1096,7 +1391,7 @@ public class AppRelay {
   // tunnelmole: minimal WebSocket client over TLS.
   static void runTunnelmole(String slot, int myGen) throws Exception {
     SSLSocketFactory f = (SSLSocketFactory) SSLSocketFactory.getDefault();
-    SSLSocket s = (SSLSocket) f.createSocket();
+    SSLSocket s = (SSLSocket) trackPipe((Socket) f.createSocket());
     s.connect(new InetSocketAddress("service.tunnelmole.com", 8083), 8000);
     s.setSoTimeout(70000);
     s.startHandshake();

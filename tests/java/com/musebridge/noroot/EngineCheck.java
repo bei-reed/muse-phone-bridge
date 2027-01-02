@@ -8,6 +8,9 @@ public class EngineCheck {
     ck("muse.ai", RerouteEngine.isMuseHost("api.muse.ai"));
     ck("meta.ai", RerouteEngine.isMuseHost("meta.ai"));
     ck("graph", RerouteEngine.isMuseHost("graph.facebook.com"));
+    ck("hatch-api fb", RerouteEngine.isMuseHost("hatch-api.facebook.com"));
+    ck("fbcdn", RerouteEngine.isMuseHost("scontent.fbcdn.net"));
+    ck("meta.com", RerouteEngine.isMuseHost("www.meta.com"));
     ck("not evil-muse", !RerouteEngine.isMuseHost("evil-muse.ai"));
     ck("not example", !RerouteEngine.isMuseHost("example.com"));
     ck("null host", !RerouteEngine.isMuseHost(null));
@@ -40,9 +43,141 @@ public class EngineCheck {
     byte[] hello=clientHello("api.muse.ai");
     ck("sni parse", "api.muse.ai".equals(RerouteEngine.parseSni(hello,0,hello.length)));
     ck("sni garbage null", RerouteEngine.parseSni(new byte[]{1,2,3},0,3)==null);
+
+    // --- TCP data plane: >MSS downstream chunk must be sent once,
+    // in order, exactly (old flushDown resent the original chunk
+    // forever and corrupted TLS streams).
+    {
+      List<byte[]> out2 = Collections.synchronizedList(new ArrayList<>());
+      ExecutorService ex2 = Executors.newCachedThreadPool();
+      final RerouteEngine.UpstreamListener[] lis = new RerouteEngine.UpstreamListener[1];
+      RerouteEngine e2 = new RerouteEngine(out2::add,
+        (h, pr, m, l) -> {
+          lis[0] = l;
+          return new RerouteEngine.Upstream() {
+            public void write(byte[] d, int o, int n) {}
+            public void closeWrite() {}
+            public void close() {}
+            public String route() { return "egress"; }
+          };
+        },
+        l -> { throw new java.io.IOException("no udp"); }, ex2);
+      // DNS first so api.muse.ai maps to a fake IP
+      byte[] q = dnsQuery("api.muse.ai", 1);
+      byte[] qp = udpPacket(new byte[]{10,88,0,2}, 12347,
+          new byte[]{10,88,0,1}, 53, q);
+      e2.onPacket(qp, qp.length);
+      byte[] dnsResp = out2.get(out2.size() - 1);
+      byte[] fake = Arrays.copyOfRange(dnsResp, dnsResp.length - 4, dnsResp.length);
+      out2.clear();
+      // SYN from 10.88.0.2:40000 to fake:443, ISN 1000, WS option 7
+      byte[] syn = tcpPacket(new byte[]{10,88,0,2}, 40000, fake, 443,
+          1000, 0, 0x02, null, true);
+      e2.onPacket(syn, syn.length);
+      Thread.sleep(300);
+      ck("syn-ack sent", out2.size() == 1
+          && (out2.get(0)[33] & 0x12) == 0x12);
+      // SYN-ACK must carry window-scale option
+      boolean wsOpt = false;
+      if (!out2.isEmpty()) {
+        byte[] sa = out2.get(0);
+        int hl = ((sa[32] >> 4) & 15) * 4;
+        for (int i = 40; i + 2 < 20 + hl; i++)
+          if (sa[i] == 3 && sa[i+1] == 3 && sa[i+2] == 7) wsOpt = true;
+      }
+      ck("syn-ack window scale", wsOpt);
+      out2.clear();
+      // downstream 4000 bytes in one chunk
+      byte[] big = new byte[4000];
+      for (int i = 0; i < big.length; i++) big[i] = (byte) (i % 251);
+      lis[0].onData(big, 0, big.length);
+      int total = 0; boolean ordered = true; int expect = 0;
+      for (byte[] pkt2 : new ArrayList<>(out2)) {
+        int hl = ((pkt2[32] >> 4) & 15) * 4;
+        int plen = pkt2.length - 20 - hl;
+        total += plen;
+        for (int i = 0; i < plen; i++)
+          if (pkt2[20 + hl + i] != (byte) (expect++ % 251)) ordered = false;
+      }
+      ck("big chunk exact bytes", total == 4000);
+      ck("big chunk ordered", ordered);
+      e2.shutdown(); ex2.shutdownNow();
+    }
+    // --- Real-IP SNI sniff: TCP to a real IP:443 with ClientHello
+    // SNI api.muse.ai must reach connector as muse host.
+    {
+      List<byte[]> out3 = Collections.synchronizedList(new ArrayList<>());
+      ExecutorService ex3 = Executors.newCachedThreadPool();
+      final String[] seenHost = new String[1];
+      final boolean[] seenMuse = new boolean[1];
+      final ByteArrayOutputStreamShim up = new ByteArrayOutputStreamShim();
+      RerouteEngine e3 = new RerouteEngine(out3::add,
+        (h, pr, m, l) -> {
+          seenHost[0] = h; seenMuse[0] = m;
+          return new RerouteEngine.Upstream() {
+            public void write(byte[] d, int o, int n) { up.write(d, o, n); }
+            public void closeWrite() {}
+            public void close() {}
+            public String route() { return "egress"; }
+          };
+        },
+        l -> { throw new java.io.IOException("no udp"); }, ex3);
+      byte[] realIp = new byte[]{1, 2, 3, 4};
+      byte[] syn = tcpPacket(new byte[]{10,88,0,2}, 40001, realIp, 443,
+          2000, 0, 0x02, null, false);
+      e3.onPacket(syn, syn.length);
+      ck("sniff syn-ack immediate", out3.size() == 1);
+      byte[] hello2 = clientHello("api.muse.ai");
+      // ACK of SYN-ACK (seq 2001) + ClientHello payload; our ISN unknown,
+      // ack value is not validated for data delivery.
+      byte[] data = tcpPacket(new byte[]{10,88,0,2}, 40001, realIp, 443,
+          2001, 1, 0x18, hello2, false);
+      e3.onPacket(data, data.length);
+      Thread.sleep(300);
+      ck("sni sniff host", "api.muse.ai".equals(seenHost[0]));
+      ck("sni sniff muse", seenMuse[0]);
+      ck("sni sniff replay", up.size() == hello2.length);
+      // QUIC UDP/443 to real IP dropped
+      long q0 = e3.quicDropped;
+      byte[] quic = udpPacket(new byte[]{10,88,0,2}, 40002, realIp, 443,
+          new byte[]{1,2,3});
+      e3.onPacket(quic, quic.length);
+      ck("quic real-ip dropped", e3.quicDropped == q0 + 1);
+      e3.shutdown(); ex3.shutdownNow();
+    }
     e.shutdown(); ex.shutdownNow();
     System.out.println("ENGINE_CHECK pass="+pass+" fail="+fail);
     if(fail>0) System.exit(1);
+  }
+  static class ByteArrayOutputStreamShim extends java.io.ByteArrayOutputStream {}
+  static byte[] tcpPacket(byte[] src, int sp, byte[] dst, int dp,
+      long seq, long ack, int flags, byte[] payload, boolean ws) {
+    int optLen = ws ? 12 : 0;
+    int hl = 20 + optLen;
+    int total = 20 + hl + (payload == null ? 0 : payload.length);
+    byte[] p = new byte[total];
+    p[0] = 0x45; p[2] = (byte)(total >> 8); p[3] = (byte) total;
+    p[8] = 64; p[9] = 6;
+    System.arraycopy(src, 0, p, 12, 4);
+    System.arraycopy(dst, 0, p, 16, 4);
+    int t = 20;
+    p[t] = (byte)(sp >> 8); p[t+1] = (byte) sp;
+    p[t+2] = (byte)(dp >> 8); p[t+3] = (byte) dp;
+    p[t+4] = (byte)(seq >> 24); p[t+5] = (byte)(seq >> 16);
+    p[t+6] = (byte)(seq >> 8); p[t+7] = (byte) seq;
+    p[t+8] = (byte)(ack >> 24); p[t+9] = (byte)(ack >> 16);
+    p[t+10] = (byte)(ack >> 8); p[t+11] = (byte) ack;
+    p[t+12] = (byte)((hl / 4) << 4);
+    p[t+13] = (byte) flags;
+    p[t+14] = (byte) 0xff; p[t+15] = (byte) 0xff;
+    if (ws) {
+      p[t+20] = 2; p[t+21] = 4; p[t+22] = 5; p[t+23] = (byte) 0xb4;
+      p[t+24] = 3; p[t+25] = 3; p[t+26] = 7; p[t+27] = 1;
+      p[t+28] = 4; p[t+29] = 2; p[t+30] = 1; p[t+31] = 1;
+    }
+    if (payload != null)
+      System.arraycopy(payload, 0, p, 20 + hl, payload.length);
+    return p;
   }
   static byte[] dnsQuery(String name,int type){
     java.io.ByteArrayOutputStream o=new java.io.ByteArrayOutputStream();

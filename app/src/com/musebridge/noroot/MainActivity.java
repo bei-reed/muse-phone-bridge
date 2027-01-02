@@ -1,4 +1,5 @@
 package com.musebridge.noroot;
+// MPB-WATERMARK-7f3a9c1e-doujie keep-on-edit; Muse Phone Bridge original code, GPL-3.0.
 import android.app.*;
 import android.content.*;
 import android.content.res.Configuration;
@@ -8,13 +9,12 @@ import android.net.Uri;
 import android.net.VpnService;
 import android.os.*;
 import android.provider.Settings;
+import android.text.Editable;
+import android.text.TextWatcher;
 import android.view.*;
 import android.widget.*;
 import org.json.*;
 import java.util.*;
-import com.google.zxing.BarcodeFormat;
-import com.google.zxing.common.BitMatrix;
-import com.google.zxing.qrcode.QRCodeWriter;
 
 /** Miuix v0.9.5 Colors.kt true tokens, native views (no Compose dep):
  *  primary #3482ff/#277af7, onPrimary #ffffff, surface #f7f7f7/#000000,
@@ -50,14 +50,26 @@ public class MainActivity extends Activity {
   String lastAutoAddr = "";
   boolean lastAutoUsable = false;
   String dirtyRelayText = null;
+  // Unsaved 本机名字 typed on the panel; survives in-place rebuilds
+  // (front-list changes) until saved or the user leaves the panel.
+  String dirtyDeviceName = null;
   TextView rerouteStatusTv;
   TextView updateStatusTv;
   String updateStatusText = "";
   boolean updateBusy = false;
+  boolean downloadBusy = false;
+  String latestVersion = "", latestApkUrl = "", latestApkName = "";
+  long latestApkSize = 0;
+  String latestApkSha = "";
+  TextView downloadStatusTv;
+  String downloadStatusText = "";
+  String pickedFileName = "", pickedFilePath = "", pickedFileSha = "";
+  long pickedFileSize = 0;
+  static final int REQ_FILE = 44;
   static final String QUARK_UPDATE_URL = "https://pan.quark.cn/s/096c3035370d";
   static final String QUARK_PWD_ID = "096c3035370d";
   // Public repo (source upload pending).
-  static final String PUBLIC_REPO_URL = "https://github.com/bei-reed/muse-zero-bridge";
+  static final String PUBLIC_REPO_URL = "https://github.com/bei-reed/muse-phone-bridge";
   static final String WECHAT_BOT_URL = "https://github.com/bei-reed/wechat-ilink-muse-bridge/tree/clean-config-20261231";
   // Donation images are bundled in assets (beautified v2,
   // approved by owner); no Quark fetch on the donate page.
@@ -87,7 +99,17 @@ public class MainActivity extends Activity {
   protected void onCreate(Bundle b) {
     super.onCreate(b);
     tokens();
+    String openPage = getIntent() == null ? null
+        : getIntent().getStringExtra("openPage");
+    if (openPage != null && !openPage.isEmpty()) page = openPage;
     startBridge();
+    // Pairing-code pop needs notification permission on Android 13+;
+    // without it the SAS heads-up/full-screen intent is suppressed.
+    if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(
+        "android.permission.POST_NOTIFICATIONS")
+        != android.content.pm.PackageManager.PERMISSION_GRANTED)
+      requestPermissions(
+          new String[]{"android.permission.POST_NOTIFICATIONS"}, 43);
     registerShizukuListener();
     build();
     // Auto update check on open (throttled to once per 6h; only
@@ -111,6 +133,7 @@ public class MainActivity extends Activity {
           if (pairStateTv != null) pairStateTv.setText(pairStateText());
           if (relayStatusTv != null) relayStatusTv.setText(
               relayStatusText());
+          syncRelayNote();
           if (rerouteStatusTv != null)
             rerouteStatusTv.setText(rerouteStatusText());
         }
@@ -118,9 +141,16 @@ public class MainActivity extends Activity {
       }
     }, 2000);
   }
+  protected void onNewIntent(Intent i) {
+    super.onNewIntent(i);
+    setIntent(i);
+    String openPage = i == null ? null : i.getStringExtra("openPage");
+    if (openPage != null && !openPage.isEmpty()) page = openPage;
+  }
   protected void onResume() {
     super.onResume();
     tokens();
+    BridgeService.checkShizukuAlert(this, false);
     build();
     // Returning from root manager / Shizuku: continue the chosen
     // upgrade path once, in place on the manage card.
@@ -138,6 +168,75 @@ public class MainActivity extends Activity {
       }
       handler.postDelayed(this::build, 800);
     }
+    if (req == REQ_FILE && result == RESULT_OK && data != null
+        && data.getData() != null) handlePickedFile(data.getData());
+  }
+  void handlePickedFile(Uri uri) {
+    toast("正在准备文件…");
+    new Thread(() -> {
+      String err = null;
+      try {
+        String name = "file";
+        long size = 0;
+        try (android.database.Cursor cur = getContentResolver()
+            .query(uri, null, null, null, null)) {
+          if (cur != null && cur.moveToFirst()) {
+            int ni = cur.getColumnIndex(
+                android.provider.OpenableColumns.DISPLAY_NAME);
+            int si = cur.getColumnIndex(
+                android.provider.OpenableColumns.SIZE);
+            if (ni >= 0 && cur.getString(ni) != null)
+              name = cur.getString(ni);
+            if (si >= 0) size = cur.getLong(si);
+          }
+        }
+        String safe = name.replaceAll("[^A-Za-z0-9._\u4e00-\u9fff-]", "_");
+        java.io.File dir = new java.io.File(
+            getExternalFilesDir(android.os.Environment.DIRECTORY_DOWNLOADS),
+            "MuseBridge");
+        if (!dir.exists()) dir.mkdirs();
+        java.io.File out = new java.io.File(dir, safe);
+        java.io.File sharedDir = new java.io.File(getCacheDir(), "shared");
+        if (!sharedDir.exists()) sharedDir.mkdirs();
+        java.io.File shared = new java.io.File(sharedDir, safe);
+        long total = 0;
+        java.security.MessageDigest md =
+            java.security.MessageDigest.getInstance("SHA-256");
+        try (java.io.InputStream in =
+                getContentResolver().openInputStream(uri);
+             java.io.FileOutputStream fos =
+                 new java.io.FileOutputStream(out);
+             java.io.FileOutputStream fos2 =
+                 new java.io.FileOutputStream(shared)) {
+          if (in == null) throw new Exception("open failed");
+          byte[] buf = new byte[65536];
+          int n;
+          while ((n = in.read(buf)) > 0) {
+            fos.write(buf, 0, n); fos2.write(buf, 0, n);
+            md.update(buf, 0, n); total += n;
+          }
+        }
+        StringBuilder hex = new StringBuilder();
+        for (byte bb : md.digest())
+          hex.append(String.format(Locale.US, "%02x", bb));
+        pickedFileSha = hex.toString();
+        pickedFileName = safe;
+        pickedFilePath = out.getAbsolutePath();
+        pickedFileSize = total > 0 ? total : size;
+        getSharedPreferences("filetransfer", MODE_PRIVATE).edit()
+            .putString("name", pickedFileName)
+            .putString("path", pickedFilePath)
+            .putString("sha256", pickedFileSha)
+            .putLong("size", pickedFileSize).apply();
+      } catch (Exception e) { err = e.getMessage(); }
+      final String error = err;
+      handler.post(() -> {
+        toastLong(error == null
+            ? "文件已准备好，点下面发给 Muse"
+            : "文件没准备好，换一个再试");
+        build();
+      });
+    }).start();
   }
   protected void onPause() {
     super.onPause();
@@ -156,7 +255,7 @@ public class MainActivity extends Activity {
   }
   TextView tv(String t, float size, int color, boolean bold) {
     TextView v = new TextView(this);
-    v.setText(t);
+    v.setText(I18n.tr(this, t));
     v.setTextSize(size);
     v.setTextColor(color);
     if (bold) v.setTypeface(Typeface.DEFAULT_BOLD);
@@ -181,7 +280,7 @@ public class MainActivity extends Activity {
   }
   Button primaryBtn(String t, View.OnClickListener l) {
     Button b = new Button(this);
-    b.setText(t);
+    b.setText(I18n.tr(this, t));
     b.setTextColor(C_ON_PRIMARY);
     b.setTextSize(16);
     b.setBackground(cardBg(C_PRIMARY));
@@ -194,7 +293,7 @@ public class MainActivity extends Activity {
   }
   Button secondaryBtn(String t, View.OnClickListener l) {
     Button b = new Button(this);
-    b.setText(t);
+    b.setText(I18n.tr(this, t));
     b.setTextColor(C_ON);
     b.setTextSize(15);
     b.setBackground(cardBg(C_CONTAINER_HIGH));
@@ -237,7 +336,7 @@ public class MainActivity extends Activity {
   }
   EditText input(String hint, String value) {
     EditText e = new EditText(this);
-    e.setHint(hint);
+    e.setHint(I18n.tr(this, hint));
     e.setText(value);
     e.setTextSize(14);
     e.setTextColor(C_ON);
@@ -249,18 +348,12 @@ public class MainActivity extends Activity {
     e.setLayoutParams(lp);
     return e;
   }
-  Bitmap qrBitmap(String text, int size) {
-    try {
-      BitMatrix m = new QRCodeWriter().encode(text, BarcodeFormat.QR_CODE, size, size);
-      Bitmap bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888);
-      for (int x = 0; x < size; x++)
-        for (int y = 0; y < size; y++)
-          bmp.setPixel(x, y, m.get(x, y) ? 0xFF000000 : 0xFFFFFFFF);
-      return bmp;
-    } catch (Exception e) { return null; }
+  void toast(String s) {
+    Toast.makeText(this, I18n.tr(this, s), Toast.LENGTH_SHORT).show();
   }
-  void toast(String s) { Toast.makeText(this, s, Toast.LENGTH_SHORT).show(); }
-  void toastLong(String s) { Toast.makeText(this, s, Toast.LENGTH_LONG).show(); }
+  void toastLong(String s) {
+    Toast.makeText(this, I18n.tr(this, s), Toast.LENGTH_LONG).show();
+  }
   // ---------- Relay card: step 0, shown on home / pair / more ----------
   /** Parse + validate the relay input; toast and return null on bad
    *  input. Empty input is valid only when allowEmpty (clearing). */
@@ -276,6 +369,27 @@ public class MainActivity extends Activity {
     if (AppRelay.frontUrls().isEmpty()) return "正在连接，稍等几秒…";
     return AppRelay.healthyCount() > 0
         ? "连接正常" : "正在恢复连接，稍等一下…";
+  }
+  /** Single relay truth (v1.9.49): the card title is the status.
+   *  The blue note only carries non-status news (regen results);
+   *  a stale failure/checking/status note is suppressed whenever
+   *  a front is currently healthy, so the card can never show
+   *  连接正常 and 暂时连不上 at the same time. */
+  String relayNoteDisplay() {
+    String t = autoRelayText == null ? "" : autoRelayText;
+    if (AppRelay.healthyCount() > 0 && (t.isEmpty()
+        || t.contains("暂时连不上") || t.contains("连接没建起来")
+        || t.contains("正在检测连接") || "连接正常".equals(t)))
+      return "";
+    return t.isEmpty() ? "打开本页会自动检测连接…" : t;
+  }
+  void syncRelayNote() {
+    if (autoRelayTv == null) return;
+    String d = relayNoteDisplay();
+    autoRelayTv.setText(d);
+    if (autoRelayTv.getParent() instanceof View)
+      ((View) autoRelayTv.getParent())
+          .setVisibility(d.isEmpty() ? View.GONE : View.VISIBLE);
   }
   String plainRerouteNote() {
     String n = Store.rerouteNote(this);
@@ -316,7 +430,8 @@ public class MainActivity extends Activity {
     String mode = resumeMode == null || resumeMode.isEmpty()
         ? Store.pairedMode(this) : resumeMode;
     return Store.relayResumePrompt(mode, verifiedFronts,
-        Store.roomId(this), AppRelay.distMetaYaml());
+        Store.roomId(this), AppRelay.distMetaYaml("    ", 0, 1),
+        Store.label(this));
   }
   /** Copy and read back: the toast may only claim copied when the
    *  clipboard really holds the new prompt. */
@@ -368,10 +483,11 @@ public class MainActivity extends Activity {
             ? "新中继链接已生成，新版提示词已复制。"
                 + "旧提示词已失效，只发新版整段给 Muse。"
             : "新中继链接已生成，旧提示词已失效。"
-                + "点下面「一键复制新版提示词」复制新版。";
+                + "点下面「复制并打开 Muse」。";
         toastLong(copied ? "已复制新版提示词，旧的已失效"
-            : "新版已生成，点一键复制新版提示词");
+            : "新版已生成，点复制并打开 Muse");
         buildPreserveScroll();
+        if (copied) openMuseApp();
       });
     }).start();
   }
@@ -382,7 +498,7 @@ public class MainActivity extends Activity {
       String prompt = mintPromptAuto(verified, "");
       regenPromptText = prompt;
       return "旧提示词已失效，新版已生成，"
-          + "点下面「一键复制新版提示词」复制，整段发给 Muse。";
+          + "点下面「复制并打开 Muse」，粘贴发送。";
     } catch (Exception e) {
       return "新链接已生成，但新版提示词没生成好，"
           + "点「重新生成中继链接并复制」再试一次。";
@@ -402,16 +518,22 @@ public class MainActivity extends Activity {
       AppRelay.start(this);
       java.util.List<String[]> rows = AppRelay.probeAll();
       AppRelay.lastDetectAt = System.currentTimeMillis();
-      boolean anyOk = false;
-      for (String[] r : rows) if ("1".equals(r[3])) anyOk = true;
+      boolean anyOkTmp = false;
+      for (String[] r : rows) if ("1".equals(r[3])) anyOkTmp = true;
+      final boolean anyOk = anyOkTmp;
       if (rows.isEmpty() || anyOk) {
         String text = rows.isEmpty()
             ? "还在连接中，稍等几秒再检测。"
             : "检测结果：连接正常，原来的提示词还能用。";
         handler.post(() -> {
           out.setText(text);
+          if (anyOk && autoRelayText != null
+              && (autoRelayText.contains("暂时连不上")
+                  || autoRelayText.contains("连接没建起来")))
+            autoRelayText = "";
           if (relayStatusTv != null)
             relayStatusTv.setText(relayStatusText());
+          syncRelayNote();
         });
         return;
       }
@@ -495,14 +617,13 @@ public class MainActivity extends Activity {
       String detectLabel) {
     AppRelay.start(this);
     java.util.List<String> fronts = AppRelay.frontUrls();
-    c.addView(cardTitle(relayStatusText()));
+    relayStatusTv = cardTitle(relayStatusText());
+    c.addView(relayStatusTv);
     c.addView(bodyText("连接由 App 自动维护，不用填地址。"
         + "Muse 说连不上或旧提示词失效时，点重新生成，"
         + "复制新版整段发给它。"));
-    autoRelayTv = noteText(c, autoRelayText.isEmpty()
-        ? "打开本页会自动检测连接…" : autoRelayText, C_PRIMARY, true);
-    relayStatusTv = bodyText(relayStatusText());
-    c.addView(relayStatusTv);
+    autoRelayTv = noteText(c, relayNoteDisplay(), C_PRIMARY, true);
+    syncRelayNote();
     LinearLayout outBox = noteBox(c);
     outBox.setVisibility(View.GONE);
     TextView detectOut = tv("", 13, C_SECONDARY, false);
@@ -513,12 +634,7 @@ public class MainActivity extends Activity {
     if (regenBusy) { regenBtn.setEnabled(false); regenBtn.setAlpha(0.5f); }
     c.addView(regenBtn);
     if (!regenPromptText.isEmpty())
-      c.addView(secondaryBtn("一键复制新版提示词", v -> {
-        boolean ok = copyTextVerified("muse-bridge-pair",
-            regenPromptText);
-        toastLong(ok ? "已复制新版提示词，旧的已失效"
-            : "复制没成功，再点一次");
-      }));
+      c.addView(secondaryBtn("复制并打开 Muse", v -> copyAndOpenMuse(regenPromptText)));
     c.addView(secondaryBtn(detectLabel, v -> detectRelay(detectOut)));
     Button switchBtn = secondaryBtn(switchLabel, v -> {
       Button b = (Button) v;
@@ -586,9 +702,9 @@ public class MainActivity extends Activity {
       try {
         AppRelay.awaitFronts(30000);
         Object[] h = healthOnce();
-        usable = (Boolean) h[0] && (Boolean) h[3];
+        usable = (Boolean) h[0];
         result = usable
-            ? "连接正常"
+            ? ""
             : "暂时连不上。检查手机网络，或到「面板」点「手动切换中继」。";
       } catch (Exception e) {
         result = "连接没建起来。检查手机网络，或到「面板」点「手动切换中继」。";
@@ -600,7 +716,7 @@ public class MainActivity extends Activity {
       final String text = result;
       handler.post(() -> {
         autoRelayText = text;
-        if (autoRelayTv != null) autoRelayTv.setText(text);
+        syncRelayNote();
         if (relayStatusTv != null) relayStatusTv.setText(relayStatusText());
       });
     }).start();
@@ -648,6 +764,20 @@ public class MainActivity extends Activity {
     v.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1));
     r.addView(v);
     return r;
+  }
+  /** kvRow whose value view is returned for live status updates. */
+  View kvRowValue(LinearLayout parent, String label, String value) {
+    LinearLayout r = new LinearLayout(this);
+    r.setOrientation(LinearLayout.HORIZONTAL);
+    r.setPadding(0, dp(5), 0, dp(5));
+    TextView l = tv(label, 13, C_SUMMARY, false);
+    l.setLayoutParams(new LinearLayout.LayoutParams(dp(92), -2));
+    r.addView(l);
+    TextView v = tv(value, 13, C_ON, false);
+    v.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1));
+    r.addView(v);
+    parent.addView(r);
+    return v;
   }
   View bullet(String t) {
     LinearLayout r = new LinearLayout(this);
@@ -708,18 +838,15 @@ public class MainActivity extends Activity {
     parent.addView(b);
     parent.addView(box);
   }
+  // Shizuku 安装包放在夸克分享里（和更新包同一个文件夹），
+  // 点「下载安装 Shizuku」直接跳过去下载。
   void openShizukuInstall() {
     try {
       startActivity(new Intent(Intent.ACTION_VIEW,
-          Uri.parse("market://details?id=" + Shell.SHIZUKU_PKG)));
+          Uri.parse(QUARK_UPDATE_URL)));
     } catch (Exception e) {
-      try {
-        startActivity(new Intent(Intent.ACTION_VIEW,
-            Uri.parse("https://shizuku.rikka.app/download/")));
-      } catch (Exception e2) {
-        copyText("shizuku", Shell.SHIZUKU_PKG,
-            "已复制，去应用商店搜 Shizuku 安装");
-      }
+      copyText("shizuku", QUARK_UPDATE_URL,
+          "已复制下载链接，粘贴到浏览器打开，下载 Shizuku 安装");
     }
   }
   void openDevSettings() {
@@ -741,6 +868,7 @@ public class MainActivity extends Activity {
   // pairing prompt, only after 开始配对), device.
   // Entering a mode page or the pair-flow page auto-checks the relay.
   void go(String p) {
+    if (!"panel".equals(p)) dirtyDeviceName = null;
     if ("noroot".equals(p) || "adb".equals(p) || "root".equals(p))
       Store.setSelectedMode(this, p);
     if ("noroot".equals(p) || "adb".equals(p) || "root".equals(p)
@@ -824,6 +952,8 @@ public class MainActivity extends Activity {
     else if ("device".equals(page)) buildDevice();
     else if ("donate".equals(page)) buildDonate();
     else if ("wechatbot".equals(page)) buildWechatBot();
+    else if ("discover".equals(page)) buildDiscover();
+    else if ("filetransfer".equals(page)) buildFileTransfer();
     else if ("panel".equals(page)) buildPanel();
     else buildHome();
     setContentView(shell);
@@ -890,7 +1020,9 @@ public class MainActivity extends Activity {
       b.append(" · ").append(plainRerouteNote());
     b.append("\n只影响 Muse，其他 App 不受影响。");
     if (running && Store.paired(this) && AppRelay.egressCount() == 0)
-      b.append("\n备用连接还没准备好，Muse 连上后就会准备好。");
+      b.append("\n备用连接还没准备好：让 Muse 按配对提示启动改道出口后，这里会自动变好。");
+    if (running && Store.paired(this) && AppRelay.egressCount() > 0)
+      b.append("\n备用连接已准备好。");
     return b.toString();
   }
   void startRerouteService() {
@@ -1047,7 +1179,7 @@ public class MainActivity extends Activity {
         String mgr = Shell.rootManagerPkg(this);
         if (!mgr.isEmpty())
           c.addView(primaryBtn("打开 " + Shell.rootManagerName(this)
-              + " 给 Muse Bridge 授权", v -> {
+              + " 给 Muse Phone Bridge 授权", v -> {
             try {
               startActivity(getPackageManager().getLaunchIntentForPackage(mgr));
             } catch (Exception e) { toast("打不开 root 管理器，请手动打开"); }
@@ -1146,10 +1278,14 @@ public class MainActivity extends Activity {
   /** Single next action for the Shizuku path, by its real state. */
   void renderAdbSetupAction(LinearLayout c) {
     if (!probeShizukuInstalled) {
+      c.addView(tv("还没装 Shizuku：点下面直接下载安装，"
+          + "装好再回来。", 13, C_SUMMARY, false));
       c.addView(primaryBtn("下载安装 Shizuku", v -> {
         upgradeChoice = "adb"; upgradePhase = "adbSetup"; renderUpgrade();
-        openShizukuInstall();
+        downloadShizuku();
       }));
+      c.addView(secondaryBtn("夸克网盘下载 Shizuku（备用）",
+          v -> openShizukuInstall()));
     } else if (!probeShizukuRunning) {
       c.addView(tv("Shizuku 已安装，还没激活：在 Shizuku 里用无线调试配对激活。",
           13, C_SUMMARY, false));
@@ -1202,7 +1338,7 @@ public class MainActivity extends Activity {
     if (Shell.rootReadyCached()) { doUpgrade("root"); return; }
     upgradePhase = "authorizing";
     upgradeNote = "请在 " + Shell.rootManagerName(this)
-        + " 弹窗里允许 Muse Bridge，允许后自动升档。";
+        + " 弹窗里允许 Muse Phone Bridge，允许后自动升档。";
     renderUpgrade();
     new Thread(() -> {
       boolean ok = Shell.requestRoot();
@@ -1212,7 +1348,7 @@ public class MainActivity extends Activity {
           upgradePhase = "rootFailed";
           upgradeNote = "没拿到 root 授权（弹窗没出现或点了拒绝），"
               + "档位没变。在 " + Shell.rootManagerName(this)
-              + " 的超级用户列表里给 Muse Bridge 打开授权，"
+              + " 的超级用户列表里给 Muse Phone Bridge 打开授权，"
               + "回到这个已配对设备页会自动继续。";
           renderUpgrade();
         }
@@ -1228,11 +1364,11 @@ public class MainActivity extends Activity {
     if (probeAdbReady) { doUpgrade("adb"); return; }
     if (probeShizukuRunning && !probeShizukuGranted) {
       upgradePhase = "authorizing";
-      upgradeNote = "请在 Shizuku 弹窗里允许 Muse Bridge，允许后自动升档。";
+      upgradeNote = "请在 Shizuku 弹窗里允许 Muse Phone Bridge，允许后自动升档。";
       renderUpgrade();
       if (!Shell.shizukuRequestPermission(42)) {
         upgradePhase = "adbFailed";
-        upgradeNote = "Shizuku 授权请求没发出去，档位没变。打开 Shizuku 手动授权 Muse Bridge 后回到这个已配对设备页。";
+        upgradeNote = "Shizuku 授权请求没发出去，档位没变。打开 Shizuku 手动授权 Muse Phone Bridge 后回到这个已配对设备页。";
         renderUpgrade();
       }
       return;
@@ -1257,7 +1393,7 @@ public class MainActivity extends Activity {
         doUpgrade("adb");
       } else {
         upgradePhase = "adbFailed";
-        upgradeNote = "Shizuku 没授权，档位没变。点下面重新请求，或在 Shizuku 里手动授权 Muse Bridge。";
+        upgradeNote = "Shizuku 没授权，档位没变。点下面重新请求，或在 Shizuku 里手动授权 Muse Phone Bridge。";
         renderUpgrade();
       }
     });
@@ -1372,24 +1508,530 @@ public class MainActivity extends Activity {
     }).start();
   }
 
+
+  // ---------- 复制提示词后直达 Muse ----------
+  void openMuseApp() {
+    try {
+      Intent i = getPackageManager()
+          .getLaunchIntentForPackage("com.facebook.aura");
+      if (i == null) throw new Exception("no muse");
+      i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+      startActivity(i);
+      toast("已打开 Muse，粘贴发送即可");
+    } catch (Exception e) {
+      toastLong("提示词已复制。没打开 Muse，请手动打开 Muse 粘贴发送");
+    }
+  }
+  void copyAndOpenMuse(String text) {
+    boolean ok = copyTextVerified("muse-bridge-pair", text);
+    if (ok) openMuseApp();
+    else toastLong("复制没成功，再点一次");
+  }
+  String lastSeenText(JSONObject cl) {
+    long seen = cl.optLong("lastSeenAt", 0);
+    if (seen > 0) return "最后在线 " + fmtTime(seen);
+    long pairedAt = cl.optLong("pairedAt", 0);
+    return pairedAt > 0 ? "配对于 " + fmtTime(pairedAt) + "，还没连过"
+        : "还没连过";
+  }
+  /** Online truth per paired Muse: there is no always-on presence
+   *  signal from the Muse side, so 在线 means exactly "sent a
+   *  command within the last 5 minutes" (lastSeenAt is written on
+   *  every authenticated command). Anything older is 离线 with the
+   *  real last-seen time; never-connected says so. */
+  static final long ONLINE_WINDOW_MS = 5L * 60 * 1000;
+  boolean clientOnline(JSONObject cl) {
+    long seen = cl.optLong("lastSeenAt", 0);
+    return seen > 0
+        && System.currentTimeMillis() - seen <= ONLINE_WINDOW_MS;
+  }
+  String clientOnlineText(JSONObject cl) {
+    long seen = cl.optLong("lastSeenAt", 0);
+    if (seen <= 0) return "离线 · " + lastSeenText(cl);
+    long agoMin = Math.max(0,
+        (System.currentTimeMillis() - seen) / 60000);
+    String ago = agoMin < 1 ? "刚刚"
+        : agoMin < 60 ? agoMin + " 分钟前"
+        : agoMin < 1440 ? (agoMin / 60) + " 小时前"
+        : (agoMin / 1440) + " 天前";
+    return (clientOnline(cl) ? "在线" : "离线")
+        + " · 最后在线 " + fmtTime(seen) + "（" + ago + "）";
+  }
+  View rowPill(String title, String summary, String pill,
+      boolean on, View.OnClickListener l) {
+    LinearLayout r = new LinearLayout(this);
+    r.setOrientation(LinearLayout.HORIZONTAL);
+    r.setGravity(Gravity.CENTER_VERTICAL);
+    r.setPadding(0, dp(10), 0, dp(10));
+    LinearLayout texts = new LinearLayout(this);
+    texts.setOrientation(LinearLayout.VERTICAL);
+    texts.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1));
+    texts.addView(tv(title, 16, C_ON, false));
+    if (summary != null && !summary.isEmpty())
+      texts.addView(tv(summary, 13, C_SUMMARY, false));
+    r.addView(texts);
+    TextView p = tv(pill, 13, on ? C_PRIMARY : C_ERROR, true);
+    p.setPadding(dp(12), dp(6), dp(12), dp(6));
+    p.setBackground(cardBg(on ? C_TERTIARY : C_CONTAINER_HIGH));
+    r.addView(p);
+    if (l != null) r.setOnClickListener(l);
+    return r;
+  }
+  boolean notifPermOn() {
+    return Build.VERSION.SDK_INT < 33 || checkSelfPermission(
+        "android.permission.POST_NOTIFICATIONS")
+        == android.content.pm.PackageManager.PERMISSION_GRANTED;
+  }
+  void openNotifPerm() {
+    if (Build.VERSION.SDK_INT >= 33 && !notifPermOn()) {
+      requestPermissions(
+          new String[]{"android.permission.POST_NOTIFICATIONS"}, 43);
+      return;
+    }
+    try {
+      Intent i = new Intent(
+          "android.settings.APP_NOTIFICATION_SETTINGS");
+      i.putExtra("android.provider.extra.APP_PACKAGE", getPackageName());
+      startActivity(i);
+    } catch (Exception e) { KeepAlive.openAppDetails(this); }
+  }
+  String shizukuPlain() {
+    String st = Shell.shizukuState(this);
+    if ("ready".equals(st)) return "正常，已激活并授权";
+    if ("not_installed".equals(st)) return "还没装，点此下载安装";
+    if ("not_granted".equals(st)) return "已激活，未授权本应用，点此请求授权";
+    return "已安装，未激活，点此打开 Shizuku 激活";
+  }
+  void fixShizuku() {
+    String st = Shell.shizukuState(this);
+    if ("ready".equals(st)) { go("adb"); return; }
+    if ("not_installed".equals(st)) { downloadShizuku(); return; }
+    if ("not_granted".equals(st)) {
+      if (!Shell.shizukuRequestPermission(43))
+        toastLong("授权请求没发出去，打开 Shizuku 手动授权 Muse Phone Bridge");
+      return;
+    }
+    try {
+      startActivity(getPackageManager()
+          .getLaunchIntentForPackage(Shell.SHIZUKU_PKG));
+    } catch (Exception e) { downloadShizuku(); }
+  }
+  /** 脱敏诊断文本: no addresses, no codes, no personal info. */
+  String diagText() {
+    StringBuilder b = new StringBuilder();
+    b.append("Muse Phone Bridge 诊断\n");
+    b.append("版本 v").append(Caps.VERSION).append("\n");
+    b.append("手机 ").append(Build.MANUFACTURER).append(" ")
+        .append(Build.MODEL).append(" · Android ")
+        .append(Build.VERSION.RELEASE).append("\n");
+    JSONArray clients = Store.clients(this);
+    b.append("配对 ").append(clients.length()).append(" 个 Muse\n");
+    for (int i = 0; i < clients.length(); i++) {
+      JSONObject cl = clients.optJSONObject(i);
+      if (cl == null) continue;
+      b.append("- ").append(cl.optString("name", "Muse"))
+          .append(" · ").append(Store.modeName(Store.clientMode(cl)))
+          .append(" · ").append(lastSeenText(cl)).append("\n");
+    }
+    b.append("连接 ").append(AppRelay.frontUrls().isEmpty()
+        ? "正在连接" : AppRelay.healthyCount() > 0
+        ? "正常" : "正在恢复").append("\n");
+    b.append("连接状态 ").append(pairedStatusText()).append("\n");
+    b.append("Shizuku ").append(shizukuPlain()).append("\n");
+    b.append("无障碍 ").append(Caps.accessibilityOn(this)
+        ? "已开启" : "未开启").append("\n");
+    b.append("通知监听 ").append(Caps.notificationOn(this)
+        ? "已开启" : "未开启").append("\n");
+    b.append("通知权限 ").append(notifPermOn()
+        ? "已允许" : "未允许").append("\n");
+    b.append("电池白名单 ").append(KeepAlive.batteryWhitelisted(this)
+        ? "已加入" : "未加入").append("\n");
+    b.append("改道直连 ").append(RerouteVpnService.isRunning()
+        ? "运行中" : "已关闭").append("\n");
+    b.append(Store.lastCommandText(this)).append("\n");
+    b.append("最近记录:\n");
+    String audit = Store.auditText(this);
+    String[] lines = audit.split("\n");
+    for (int i = Math.max(0, lines.length - 12); i < lines.length; i++)
+      b.append(lines[i]).append("\n");
+    return b.toString();
+  }
+  /** 连不上？一键诊断: every red row taps straight to its fix. */
+  void addDiagCard() {
+    section("连不上？一键诊断");
+    LinearLayout c = card();
+    c.addView(bodyText("红的点下去直接去修，绿的表示正常。"));
+    boolean relayOk = AppRelay.healthyCount() > 0;
+    LinearLayout outBox = noteBox(c);
+    outBox.setVisibility(View.GONE);
+    TextView detectOut = tv("", 13, C_SECONDARY, false);
+    outBox.addView(detectOut);
+    c.addView(rowPill("连接", relayOk ? "正常，Muse 能连上"
+        : AppRelay.frontUrls().isEmpty()
+        ? "正在连接，稍等几秒；点此检测"
+        : "暂时连不上，点此检测并自动修复",
+        relayOk ? "正常" : "去修复", relayOk,
+        v -> detectRelay(detectOut)));
+    c.addView(divider());
+    int paired = Store.clients(this).length();
+    c.addView(rowPill("配对", paired > 0
+        ? "已配对 " + paired + " 个 Muse"
+        : "还没配对，点此去配对",
+        paired > 0 ? "正常" : "去配对", paired > 0,
+        v -> go("home")));
+    c.addView(divider());
+    boolean szOk = "ready".equals(Shell.shizukuState(this));
+    c.addView(rowPill("Shizuku", shizukuPlain(),
+        szOk ? "正常" : "去修复", szOk, v -> fixShizuku()));
+    c.addView(divider());
+    boolean npOk = notifPermOn();
+    c.addView(rowPill("通知权限", npOk
+        ? "已允许，配对码和提醒能弹出"
+        : "未允许，配对码可能不弹，点此允许",
+        npOk ? "正常" : "去开启", npOk, v -> openNotifPerm()));
+    c.addView(divider());
+    boolean nlOk = Caps.notificationOn(this);
+    c.addView(rowPill("通知监听", nlOk ? "已开启"
+        : "未开启，Muse 看不到通知，点此去开启",
+        nlOk ? "正常" : "去开启", nlOk, v -> {
+          try {
+            startActivity(new Intent(
+                "android.settings.ACTION_NOTIFICATION_LISTENER_SETTINGS"));
+          } catch (Exception e) {
+            toast("打不开通知监听设置，请在系统设置里找");
+          }
+        }));
+    c.addView(divider());
+    boolean a11yOk = Caps.accessibilityOn(this);
+    c.addView(rowPill("无障碍", a11yOk ? "已开启"
+        : "未开启，免 root 版读界面需要它，点此去开启",
+        a11yOk ? "正常" : "去开启", a11yOk, v -> {
+          try {
+            startActivity(new Intent(
+                Settings.ACTION_ACCESSIBILITY_SETTINGS));
+          } catch (Exception e) { toast("打不开无障碍设置"); }
+        }));
+    c.addView(divider());
+    boolean battOk = KeepAlive.batteryWhitelisted(this);
+    c.addView(rowPill("电池白名单", battOk ? "已加入，不容易被关掉"
+        : "未加入，后台容易被系统关掉，点此加入",
+        battOk ? "正常" : "去开启", battOk,
+        v -> KeepAlive.requestBatteryWhitelist(this)));
+    c.addView(divider());
+    c.addView(rowPill("自启动", "系统不让 App 查这一项，点此去确认已打开",
+        "去确认", false, v -> KeepAlive.openAutostart(this)));
+    c.addView(divider());
+    c.addView(rowPill("后台运行", "省电策略建议选无限制，点此去确认",
+        "去确认", false,
+        v -> KeepAlive.openBackgroundSettings(this)));
+    c.addView(divider());
+    boolean rrOk = RerouteVpnService.isRunning();
+    boolean rrWant = Store.rerouteDesired(this);
+    c.addView(rowPill("改道直连", rrOk ? "运行中，只影响 Muse"
+        : rrWant ? "之前开着现在没运行，点此重新开启"
+        : "已关闭，不用可不管，点此开启",
+        rrOk ? "正常" : rrWant ? "去修复" : "未开启", rrOk,
+        v -> toggleReroute()));
+    c.removeView(outBox);
+    c.addView(outBox);
+    c.addView(secondaryBtn("重新检测", v -> {
+      toast("正在重新检测…");
+      new Thread(() -> {
+        AppRelay.start(this);
+        AppRelay.probeAll(); // real request per front, not a rebuild
+        handler.post(() -> { build(); toast("已重新检测"); });
+      }).start();
+    }));
+    c.addView(primaryBtn("一键复制诊断信息", v -> {
+      boolean ok = copyTextVerified("muse-bridge-diag", diagText());
+      toastLong(ok ? "诊断信息已复制，可发给 Muse 看"
+          : "复制没成功，再点一次");
+    }));
+  }
+  // ---------- App 内下载安装（更新 / Shizuku） ----------
+  void setDownloadStatus(String t) {
+    downloadStatusText = t;
+    handler.post(() -> {
+      if (downloadStatusTv != null) downloadStatusTv.setText(t);
+      setUpdateStatus(t);
+    });
+  }
+  boolean installPermOk() {
+    return Build.VERSION.SDK_INT < 26
+        || getPackageManager().canRequestPackageInstalls();
+  }
+  boolean ensureInstallPerm() {
+    if (installPermOk()) return true;
+    toastLong("先允许本应用安装应用，允许后回来再点一次下载");
+    setDownloadStatus("还没允许本应用安装应用："
+        + "在打开的页面里打开允许，再回来点下载。");
+    try {
+      startActivity(new Intent(
+          Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+          Uri.parse("package:" + getPackageName())));
+    } catch (Exception e) { KeepAlive.openAppDetails(this); }
+    return false;
+  }
+  /** GitHub latest release apk asset: {tag,url,name,size,sha256}. */
+  String[] githubLatestApk(String repo) throws Exception {
+    JSONObject rel = httpJson("GET",
+        "https://api.github.com/repos/" + repo + "/releases/latest",
+        null);
+    String tag = rel.optString("tag_name", "").replaceFirst("^v", "");
+    JSONArray assets = rel.optJSONArray("assets");
+    String[] best = null;
+    boolean ownRepo = repo.contains("muse-phone-bridge");
+    if (assets != null) for (int i = 0; i < assets.length(); i++) {
+      JSONObject a = assets.optJSONObject(i);
+      if (a == null) continue;
+      String name = a.optString("name", "");
+      String lower = name.toLowerCase(Locale.US);
+      if (!lower.endsWith(".apk")) continue;
+      // Exact asset only: our update must be muse-bridge-v<tag>.apk,
+      // Shizuku must be a shizuku*.apk. Never grab a random apk.
+      boolean exact = ownRepo
+          ? name.equals("muse-bridge-v" + tag + ".apk")
+          : lower.startsWith("shizuku");
+      if (!exact) continue;
+      String sha = a.optString("digest", "");
+      if (sha.startsWith("sha256:")) sha = sha.substring(7);
+      else sha = "";
+      best = new String[]{tag, a.optString("browser_download_url", ""),
+          name, String.valueOf(a.optLong("size", 0)), sha};
+      break;
+    }
+    if (best == null || best[1].isEmpty())
+      throw new Exception("no apk asset");
+    return best;
+  }
+  void downloadUpdate() {
+    if (downloadBusy) { toast("正在下载，等它完成"); return; }
+    if (!ensureInstallPerm()) return;
+    if (!latestApkUrl.isEmpty()
+        && compareVersion(latestVersion, Caps.VERSION) > 0) {
+      downloadAndInstall(latestApkUrl, latestApkName,
+          latestApkSize, latestApkSha, getPackageName(), "更新包");
+      return;
+    }
+    setDownloadStatus("正在找最新版…");
+    new Thread(() -> {
+      try {
+        String[] a = githubLatestApk("bei-reed/muse-phone-bridge");
+        latestVersion = a[0]; latestApkUrl = a[1];
+        latestApkName = a[2]; latestApkSize = Long.parseLong(a[3]);
+        latestApkSha = a[4];
+        if (compareVersion(latestVersion, Caps.VERSION) <= 0) {
+          setDownloadStatus("已是最新版 v" + Caps.VERSION + "。");
+          return;
+        }
+        handler.post(() -> downloadAndInstall(latestApkUrl,
+            latestApkName, latestApkSize, latestApkSha,
+            getPackageName(), "更新包 v" + latestVersion));
+      } catch (Exception e) {
+        setDownloadStatus("没找到可直接下载的更新包，"
+            + "点「夸克网盘下载更新（备用）」手动下载。");
+      }
+    }).start();
+  }
+  void downloadShizuku() {
+    if (downloadBusy) { toast("正在下载，等它完成"); return; }
+    if (!ensureInstallPerm()) return;
+    setDownloadStatus("正在找 Shizuku 安装包…");
+    toast("正在下载 Shizuku，稍等一下");
+    new Thread(() -> {
+      try {
+        String[] a = githubLatestApk("RikkaApps/Shizuku");
+        handler.post(() -> downloadAndInstall(a[1], a[2],
+            Long.parseLong(a[3]), a[4],
+            Shell.SHIZUKU_PKG, "Shizuku"));
+      } catch (Exception e) {
+        setDownloadStatus("直接下载没成功，已打开夸克网盘备用下载。");
+        handler.post(this::openShizukuInstall);
+      }
+    }).start();
+  }
+  String certFingerprint(String pathOrPkg, boolean archive) {
+    try {
+      int flags = android.content.pm.PackageManager
+          .GET_SIGNING_CERTIFICATES;
+      android.content.pm.PackageInfo pi = archive
+          ? getPackageManager().getPackageArchiveInfo(pathOrPkg, flags)
+          : getPackageManager().getPackageInfo(pathOrPkg, flags);
+      if (pi == null || pi.signingInfo == null) return "";
+      android.content.pm.Signature[] sigs =
+          pi.signingInfo.getApkContentsSigners();
+      if (sigs == null || sigs.length == 0) return "";
+      byte[] d = java.security.MessageDigest.getInstance("SHA-256")
+          .digest(sigs[0].toByteArray());
+      StringBuilder hex = new StringBuilder();
+      for (byte bb : d) hex.append(String.format(Locale.US, "%02x", bb));
+      return hex.toString();
+    } catch (Exception e) { return ""; }
+  }
+  void downloadAndInstall(String url, String name, long size,
+      String sha256, String expectPkg, String label) {
+    if (downloadBusy) { toast("正在下载，等它完成"); return; }
+    if (!ensureInstallPerm()) return;
+    downloadBusy = true;
+    setDownloadStatus("正在下载" + label + "… 0%");
+    new Thread(() -> {
+      String err = null;
+      java.io.File out = null;
+      try {
+        java.io.File dir = new java.io.File(getCacheDir(), "downloads");
+        if (!dir.exists()) dir.mkdirs();
+        String safe = name.replaceAll("[^A-Za-z0-9._-]", "_");
+        if (!safe.endsWith(".apk")) safe += ".apk";
+        out = new java.io.File(dir, safe);
+        java.net.HttpURLConnection c = (java.net.HttpURLConnection)
+            new java.net.URL(url).openConnection();
+        c.setConnectTimeout(15000);
+        c.setReadTimeout(60000);
+        c.setRequestProperty("User-Agent", "MuseBridge");
+        int code = c.getResponseCode();
+        if (code >= 400) throw new Exception("HTTP " + code);
+        long total = size > 0 ? size : c.getContentLengthLong();
+        long done = 0;
+        int lastPct = -1;
+        try (java.io.InputStream in = c.getInputStream();
+             java.io.FileOutputStream fos =
+                 new java.io.FileOutputStream(out)) {
+          byte[] buf = new byte[65536];
+          int n;
+          while ((n = in.read(buf)) > 0) {
+            fos.write(buf, 0, n);
+            done += n;
+            if (total > 0) {
+              int pct = (int) (done * 100 / total);
+              if (pct != lastPct) {
+                lastPct = pct;
+                setDownloadStatus("正在下载" + label + "… " + pct + "%");
+              }
+            }
+          }
+        }
+        if (size > 0 && out.length() != size)
+          throw new Exception("size mismatch");
+        // Always hash the download; a missing published sha256 is
+        // never skipped — fall back to signing-cert fingerprint
+        // equality with the installed package, else refuse.
+        java.security.MessageDigest md =
+            java.security.MessageDigest.getInstance("SHA-256");
+        try (java.io.InputStream in =
+            new java.io.FileInputStream(out)) {
+          byte[] buf = new byte[65536];
+          int n;
+          while ((n = in.read(buf)) > 0) md.update(buf, 0, n);
+        }
+        StringBuilder hex = new StringBuilder();
+        for (byte bb : md.digest())
+          hex.append(String.format(Locale.US, "%02x", bb));
+        if (sha256 != null && !sha256.isEmpty()) {
+          if (!hex.toString().equalsIgnoreCase(sha256))
+            throw new Exception("sha mismatch");
+        } else {
+          String archiveCert = certFingerprint(out.getAbsolutePath(), true);
+          String installedCert = certFingerprint(expectPkg, false);
+          if (archiveCert.isEmpty() || installedCert.isEmpty()
+              || !archiveCert.equals(installedCert))
+            throw new Exception("no sha and cert mismatch");
+        }
+        android.content.pm.PackageInfo pi = getPackageManager()
+            .getPackageArchiveInfo(out.getAbsolutePath(), 0);
+        if (pi == null || !expectPkg.equals(pi.packageName))
+          throw new Exception("wrong package");
+        // Version truth: an update must really be newer by
+        // versionCode, not just by tag name.
+        try {
+          android.content.pm.PackageInfo cur = getPackageManager()
+              .getPackageInfo(expectPkg, 0);
+          long newCode = Build.VERSION.SDK_INT >= 28
+              ? pi.getLongVersionCode() : pi.versionCode;
+          long curCode = Build.VERSION.SDK_INT >= 28
+              ? cur.getLongVersionCode() : cur.versionCode;
+          if (expectPkg.equals(getPackageName()) && newCode <= curCode)
+            throw new Exception("versionCode not newer");
+          if (!expectPkg.equals(getPackageName()) && newCode < curCode)
+            throw new Exception("versionCode older");
+        } catch (android.content.pm.PackageManager
+            .NameNotFoundException ignored) {}
+      } catch (Exception e) {
+        err = e.getMessage();
+      }
+      downloadBusy = false;
+      final String error = err;
+      final java.io.File apk = out;
+      handler.post(() -> {
+        if (error != null || apk == null) {
+          setDownloadStatus(label + "下载没成功，检查网络再试，"
+              + "或用夸克网盘备用下载。");
+          toastLong(label + "下载没成功，检查网络再试");
+          return;
+        }
+        setDownloadStatus(label + "已下载好，正在打开安装…");
+        try {
+          Uri uri = Uri.parse("content://"
+              + getPackageName() + ".files/" + apk.getName());
+          Intent i = new Intent(Intent.ACTION_VIEW);
+          i.setDataAndType(uri,
+              "application/vnd.android.package-archive");
+          i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION
+              | Intent.FLAG_ACTIVITY_NEW_TASK);
+          startActivity(i);
+          toast("在安装页面点安装，装好回来");
+        } catch (Exception e) {
+          toastLong("打不开安装页面，请再点一次下载");
+        }
+      });
+    }).start();
+  }
   void buildHome() {
     // 配对 tab = merged home: status + mode picker + paired summary
     // + one-key upgrade. No pair flow here (that is pairflow, after
     // 开始配对 on a mode page); no relay/reroute cards (面板).
     int paired = Store.clients(this).length();
     String pm = Store.pairedMode(this);
-    header("配对", paired == 0 ? "选一个模式，点进去开始配对。" : null, false);
-    if (paired == 0) {
-      LinearLayout c = card();
-      c.addView(tv("还没配对 Muse", 20, C_ON, true));
-      c.addView(bodyText("选模式，生成提示词发给 Muse。"));
+    header("配对", "零配置一键使用 · 选模式，生成提示词发给 Muse。", false);
+    if (Store.masterPaused(this)) {
+      LinearLayout pc2 = card();
+      pc2.addView(tv("已暂停", 18, C_ON, true));
+      pc2.addView(bodyText("中继和后台已全部暂停，Muse 现在连不上这台手机。配对还在，点下面恢复就能继续用，不用重新配对。"));
+      pc2.addView(primaryBtn("恢复连接", v -> {
+        Intent s = new Intent(this, BridgeService.class)
+            .setAction(BridgeService.ACTION_RESUME);
+        if (Build.VERSION.SDK_INT >= 26) startForegroundService(s);
+        else startService(s);
+        toast("正在恢复连接");
+        build();
+      }));
     }
+    section("状态总览");
+    LinearLayout ov = card();
+    ov.addView(kvRow("配对", paired == 0 ? "还没配对"
+        : "已配对 " + paired + " 个 · " + Store.modeName(pm)));
+    ov.addView(divider());
+    relayStatusTv = (TextView) kvRowValue(ov, "中继", relayStatusText());
+    ov.addView(divider());
+    ov.addView(kvRow("改道直连", RerouteVpnService.isRunning()
+        ? "运行中，只影响 Muse" : "已关闭（面板里可开）"));
+    ov.addView(divider());
+    ov.addView(kvRow("后台保活", KeepAlive.batteryWhitelisted(this)
+        ? "电池白名单已开" : "电池白名单未开（面板里去开）"));
+    ov.addView(divider());
+    ov.addView(kvRow("当前模式", Store.modeName(Store.selectedMode(this))
+        + " · 版本 v" + Caps.VERSION));
     section(paired == 0 ? "选择模式" : "新增配对 · 选择模式");
     LinearLayout mc = card();
     String[][] modes = {
-        {"noroot", "免 root 版", "读界面、点击、截图和通知提醒"},
-        {"adb", "ADB 版", "免 root，能力更全（需要 Shizuku）"},
-        {"root", "root 版", "能力最全（手机已 root 并授权）"}};
+        {"noroot", "免 root 版 · 最省事",
+         "读界面、点击、滑动、输入、截图、通知感知、改道直连",
+         "需要：开无障碍和通知监听，不用电脑"},
+        {"adb", "ADB 版 · 能力更全",
+         "免 root 全部 + 应用管理、设置、文件、后台虚拟屏",
+         "需要：Shizuku 已激活并授权本应用"},
+        {"root", "root 版 · 能力最全",
+         "以上全部 + 完整桥模块、超级岛审批、脱离本 App 运行",
+         "需要：手机已 root 并授权本应用"}};
     for (int i = 0; i < modes.length; i++) {
       final String dest = modes[i][0];
       LinearLayout r = new LinearLayout(this);
@@ -1401,6 +2043,7 @@ public class MainActivity extends Activity {
       texts.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1));
       texts.addView(tv(modes[i][1], 17, C_ON, true));
       texts.addView(tv(modes[i][2], 13, C_SUMMARY, false));
+      texts.addView(tv(modes[i][3], 12, C_PRIMARY, false));
       r.addView(texts);
       r.addView(tv("›", 22, C_SUMMARY, false));
       r.setOnClickListener(v -> go(dest));
@@ -1410,15 +2053,13 @@ public class MainActivity extends Activity {
     section("中继链接");
     LinearLayout rgc = card();
     rgc.addView(bodyText(paired > 0
-        ? "已配对的 Muse 连不上时点这里：重新生成新链接，"
-            + "并复制新版提示词，整段发给它。不用重新配对，"
-            + "模式不变（当前" + Store.modeName(pm) + "）。"
-        : "还没配对也能用：按当前模式（"
-            + Store.modeName(Store.selectedMode(this))
-            + "）重新生成新链接，并复制完整配对提示词，"
-            + "整段发给 Muse。想换模式先在上面选好再点。"));
-    if (!autoRelayText.isEmpty())
-      noteText(rgc, autoRelayText, C_PRIMARY, true);
+        ? "Muse 连不上时点这里换新链接并复制新版提示词，"
+            + "不用重新配对，模式不变（" + Store.modeName(pm) + "）。"
+        : "按当前模式（" + Store.modeName(Store.selectedMode(this))
+            + "）生成新链接并复制完整配对提示词，整段发给 Muse。"));
+    if (!relayNoteDisplay().isEmpty()
+        && !"打开本页会自动检测连接…".equals(relayNoteDisplay()))
+      noteText(rgc, relayNoteDisplay(), C_PRIMARY, true);
     Button homeRegenBtn = primaryBtn(regenBusy
         ? "正在重新生成…" : "重新生成中继链接并复制",
         v -> regenAndCopy(""));
@@ -1427,12 +2068,7 @@ public class MainActivity extends Activity {
     }
     rgc.addView(homeRegenBtn);
     if (!regenPromptText.isEmpty())
-      rgc.addView(secondaryBtn("一键复制新版提示词", v -> {
-        boolean ok = copyTextVerified("muse-bridge-pair",
-            regenPromptText);
-        toastLong(ok ? "已复制新版提示词，旧的已失效"
-            : "复制没成功，再点一次");
-      }));
+      rgc.addView(secondaryBtn("复制并打开 Muse", v -> copyAndOpenMuse(regenPromptText)));
     if (paired > 0) {
       section("已配对 " + paired + " 个 Muse");
       LinearLayout pc = card();
@@ -1451,8 +2087,8 @@ public class MainActivity extends Activity {
         texts.setOrientation(LinearLayout.VERTICAL);
         texts.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1));
         texts.addView(tv(cl.optString("name", "Muse"), 17, C_ON, true));
-        texts.addView(tv(Store.modeName(Store.clientMode(cl)),
-            13, C_SUMMARY, false));
+        texts.addView(tv(Store.modeName(Store.clientMode(cl))
+            + " · " + clientOnlineText(cl), 13, C_SUMMARY, false));
         r.addView(texts);
         r.addView(tv("›", 22, C_SUMMARY, false));
         r.setOnClickListener(v -> { deviceId = cid; go("device"); });
@@ -1460,11 +2096,29 @@ public class MainActivity extends Activity {
         if (i < clients.length() - 1) pc.addView(divider());
       }
     }
-    section("微信 bot");
-    LinearLayout wc = card();
-    wc.addView(tv("在微信里指挥 Muse", 17, C_ON, true));
-    wc.addView(bodyText("开源微信 bot，搭配本桥使用：在微信发消息，Muse 就能远程操作这台手机，随时随地聊天下指令。"));
-    wc.addView(primaryBtn("查看微信 bot", v -> go("wechatbot")));
+    section("发现与模板");
+    LinearLayout hub = card();
+    String[][] hubItems = {
+        {"discover", "技能与连接器推荐", "现成玩法，点开复制就能让 Muse 开通"},
+        {"filetransfer", "文件快传", "选手机里的文件，发给 Muse 处理"},
+        {"wechatbot", "微信 bot", "在微信里发消息指挥 Muse"}};
+    for (int i = 0; i < hubItems.length; i++) {
+      final String dest = hubItems[i][0];
+      LinearLayout r = new LinearLayout(this);
+      r.setOrientation(LinearLayout.HORIZONTAL);
+      r.setGravity(Gravity.CENTER_VERTICAL);
+      r.setPadding(0, dp(12), 0, dp(12));
+      LinearLayout texts = new LinearLayout(this);
+      texts.setOrientation(LinearLayout.VERTICAL);
+      texts.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1));
+      texts.addView(tv(hubItems[i][1], 17, C_ON, true));
+      texts.addView(tv(hubItems[i][2], 13, C_SUMMARY, false));
+      r.addView(texts);
+      r.addView(tv("›", 22, C_SUMMARY, false));
+      r.setOnClickListener(v -> go(dest));
+      hub.addView(r);
+      if (i < hubItems.length - 1) hub.addView(divider());
+    }
     section("更新与源码");
     LinearLayout uc = card();
     uc.addView(tv("当前版本 v" + Caps.VERSION, 16, C_ON, true));
@@ -1472,8 +2126,12 @@ public class MainActivity extends Activity {
         ? "打开会自动检查更新，有新版会提示；也可点检查更新。"
         : updateStatusText);
     uc.addView(updateStatusTv);
+    downloadStatusTv = bodyText(downloadStatusText);
+    if (!downloadStatusText.isEmpty()) uc.addView(downloadStatusTv);
     uc.addView(primaryBtn("检查更新", v -> checkUpdate()));
-    uc.addView(secondaryBtn("夸克网盘下载更新", v -> openUrl(QUARK_UPDATE_URL)));
+    uc.addView(primaryBtn("下载并安装更新", v -> downloadUpdate()));
+    uc.addView(secondaryBtn("夸克网盘下载更新（备用）",
+        v -> openUrl(QUARK_UPDATE_URL)));
     uc.addView(secondaryBtn("查看公开源码", v -> {
       if (PUBLIC_REPO_URL.isEmpty()) toast("暂时打不开，请稍后再试");
       else openUrl(PUBLIC_REPO_URL);
@@ -1484,6 +2142,111 @@ public class MainActivity extends Activity {
     dc.addView(secondaryBtn("捐赠支持", v -> go("donate")));
   }
 
+
+  // ---------- 发现与模板: cards, short lines, fold details ----------
+  void recCard(String title, String oneLine, String detail,
+      String prompt) {
+    LinearLayout c = card();
+    c.addView(tv(title, 17, C_ON, true));
+    c.addView(bodyText(oneLine));
+    c.addView(primaryBtn("复制开通提示词并打开 Muse",
+        v -> copyAndOpenMuse(prompt)));
+    addGuide(c, "详情", detail);
+  }
+  void buildDiscover() {
+    header("技能与连接器推荐", "桥生态五件套，复制提示词发给 Muse 就能开通。", true);
+    section("推荐");
+    recCard("破冰访谈：先让 Muse 懂你",
+        "新 Muse 第一次用，先反问你 5 个问题再派活。",
+        "适合：刚配对好，不知道让 Muse 做什么。\n它会先分清确定事实和猜测，问完停住等你回答。",
+        "先别派活，做一次破冰访谈：盘点你已知关于我的信息，分清确定事实和猜测，再反问我 5 个问题。停在这里，先别出任务列表，等我回答。");
+    recCard("触发词规则：教它一套规矩",
+        "一句话触发词，Muse 以后照着做。",
+        "适合：高频重复的事。\n规则写清步骤、输出格式和禁区，5 到 10 个够用。",
+        "记住这条工作规则，以后只要我发「简报」就严格照着执行：汇总今天重要通知和待办，按重要程度排序，每条一句话，最后给一个建议。不要编造没有的事项。");
+    recCard("定时循环：固定时间自动做",
+        "每天或每周固定时间，Muse 自动跑一遍。",
+        "适合：日报、周报、固定提醒。\n写清时间、内容、格式和停止条件。",
+        "帮我设定时任务：每天早上 8 点汇总昨晚重要通知和今天待办，每条一句话附来源，推给我。我说停就停。");
+    recCard("额度守卫：省着用不翻车",
+        "连发合并、贵活先警告、失败不盲重试。",
+        "适合：免费额度或怕超支。\n长任务先预览再执行。",
+        "以后按额度守卫做事：我连发的消息合并理解再回复；贵活和长任务先警告我并给预览，我点头再跑；失败不要盲目重试，先告诉我卡在哪。");
+    recCard("守望模板：有事才提醒",
+        "盯着一件事，有变化才出声。",
+        "适合：等包裹、等回复、盯价格。\n五要素：时间、来源、通知条件、格式、停止条件。",
+        "帮我守望一件事：先问我盯什么、看哪个来源、什么变化才通知我、用什么格式、什么时候停止。没变化保持安静，有变化再提醒。");
+    section("说明");
+    LinearLayout n = card();
+    n.addView(bullet("推荐只是入口，开通前 Muse 会先说明"));
+    n.addView(bullet("涉及登录和付费的，先看清再点允许"));
+  }
+  String fmtSize(long n) {
+    if (n >= 1024 * 1024)
+      return String.format(Locale.US, "%.1f MB", n / 1048576.0);
+    if (n >= 1024) return (n / 1024) + " KB";
+    return n + " B";
+  }
+  void buildFileTransfer() {
+    header("文件快传", "选手机里的文件，发给 Muse 处理。", true);
+    if (pickedFileName.isEmpty()) {
+      android.content.SharedPreferences sp =
+          getSharedPreferences("filetransfer", MODE_PRIVATE);
+      pickedFileName = sp.getString("name", "");
+      pickedFilePath = sp.getString("path", "");
+      pickedFileSha = sp.getString("sha256", "");
+      pickedFileSize = sp.getLong("size", 0);
+    }
+    section("选文件");
+    LinearLayout c = card();
+    c.addView(bodyText("文件会先放到本应用的下载文件夹里，"
+        + "再复制一句话发给 Muse，它就能来取。"));
+    c.addView(primaryBtn("选择文件", v -> {
+      try {
+        Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        i.setType("*/*");
+        i.addCategory(Intent.CATEGORY_OPENABLE);
+        startActivityForResult(i, REQ_FILE);
+      } catch (Exception e) { toastLong("打不开文件选择，换个文件管理器再试"); }
+    }));
+    if (!pickedFileName.isEmpty()) {
+      section("已准备好");
+      LinearLayout f = card();
+      f.addView(tv(pickedFileName, 16, C_ON, true));
+      f.addView(bodyText(fmtSize(pickedFileSize)
+          + " · 已放到手机里，点下面发给 Muse。"));
+      boolean canPull = "adb".equals(Store.pairedMode(this))
+          || "root".equals(Store.pairedMode(this));
+      if (!canPull)
+        noteText(f, "提醒：免 root 版 Muse 取不到手机文件，"
+            + "升到 ADB 或 root 版后就能直接取；"
+            + "也可以用下面分享发到其他应用。", C_ERROR, false);
+      f.addView(primaryBtn("复制发送提示词并打开 Muse", v ->
+          copyAndOpenMuse("我用文件快传放了一个文件在手机里："
+              + pickedFileName + "（" + fmtSize(pickedFileSize)
+              + "），路径是 " + pickedFilePath
+              + "。请用 node muse_client.mjs file-pull '"
+              + pickedFilePath + "' ./" + pickedFileName
+              + " 把它取走（客户端会整文件校验，sha256 应为 "
+              + pickedFileSha + "），取到并核对一致后告诉我一声；"
+              + "如果取不到，告诉我卡在哪一步。")));
+      f.addView(secondaryBtn("分享这个文件", v -> {
+        try {
+          Uri uri = Uri.parse("content://"
+              + getPackageName() + ".files/shared/" + pickedFileName);
+          Intent send = new Intent(Intent.ACTION_SEND);
+          send.setType("*/*");
+          send.putExtra(Intent.EXTRA_STREAM, uri);
+          send.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+          startActivity(Intent.createChooser(send, "分享文件"));
+        } catch (Exception e) { toastLong("分享没打开，再点一次"); }
+      }));
+    }
+    section("说明");
+    LinearLayout n = card();
+    n.addView(bullet("大文件取走要一点时间，等 Muse 回话"));
+    n.addView(bullet("文件只放在这台手机里，不会自动上传"));
+  }
   void buildWechatBot() {
     header("微信 bot", "开源项目，搭配本桥使用。", true);
     LinearLayout c = card();
@@ -1629,7 +2392,7 @@ public class MainActivity extends Activity {
     new Thread(() -> {
       String msg;
       try {
-        String name = "muse-zero-bridge-" + fileName;
+        String name = "muse-phone-bridge-" + fileName;
         android.content.ContentValues cv = new android.content.ContentValues();
         cv.put(android.provider.MediaStore.Images.Media.DISPLAY_NAME, name);
         cv.put(android.provider.MediaStore.Images.Media.MIME_TYPE, "image/png");
@@ -1685,16 +2448,28 @@ public class MainActivity extends Activity {
     new Thread(() -> {
       String result;
       try {
-        String latest = quarkLatestApkVersion();
-        if (latest == null)
-          result = "夸克里暂无更新包，当前 v" + Caps.VERSION + "。";
-        else if (compareVersion(latest, Caps.VERSION) > 0)
-          result = "有新版 v" + latest + "（当前 v" + Caps.VERSION
-              + "），点「夸克网盘下载更新」下载安装。";
-        else
-          result = "已是最新版 v" + Caps.VERSION + "（夸克最新 v" + latest + "）。";
-      } catch (Exception e) {
-        result = "检查失败，可点「夸克网盘下载更新」手动看。";
+        String[] a = githubLatestApk("bei-reed/muse-phone-bridge");
+        latestVersion = a[0]; latestApkUrl = a[1];
+        latestApkName = a[2]; latestApkSize = Long.parseLong(a[3]);
+        latestApkSha = a[4];
+        result = compareVersion(latestVersion, Caps.VERSION) > 0
+            ? "有新版 v" + latestVersion + "（当前 v" + Caps.VERSION
+                + "），点「下载并安装更新」直接装。"
+            : "已是最新版 v" + Caps.VERSION + "。";
+      } catch (Exception e1) {
+        try {
+          String latest = quarkLatestApkVersion();
+          if (latest == null)
+            result = "暂无更新包，当前 v" + Caps.VERSION + "。";
+          else if (compareVersion(latest, Caps.VERSION) > 0)
+            result = "有新版 v" + latest + "（当前 v" + Caps.VERSION
+                + "），点「下载并安装更新」，"
+                + "不行再用夸克网盘备用下载。";
+          else
+            result = "已是最新版 v" + Caps.VERSION + "。";
+        } catch (Exception e) {
+          result = "检查失败，可点「夸克网盘下载更新（备用）」手动看。";
+        }
       }
       final String r = result;
       handler.post(() -> {
@@ -1763,6 +2538,8 @@ public class MainActivity extends Activity {
     c.setConnectTimeout(10000);
     c.setReadTimeout(15000);
     c.setRequestMethod(method);
+    c.setRequestProperty("User-Agent", "MuseBridge");
+    c.setRequestProperty("Accept", "application/vnd.github+json");
     if (body != null) {
       c.setDoOutput(true);
       c.setRequestProperty("Content-Type", "application/json");
@@ -1817,6 +2594,24 @@ public class MainActivity extends Activity {
     LinearLayout c = card();
     String cm = Store.clientMode(cl);
     c.addView(kvRow("当前模式", Store.modeName(cm)));
+    c.addView(divider());
+    c.addView(kvRow("状态", clientOnline(cl) ? "在线" : "离线"));
+    c.addView(divider());
+    c.addView(kvRow("最后在线", lastSeenText(cl)));
+    if (cl.optLong("pairedAt", 0) > 0) {
+      c.addView(divider());
+      c.addView(kvRow("配对时间", fmtTime(cl.optLong("pairedAt", 0))));
+    }
+    EditText renameInput = input("给这个 Muse 改个名字",
+        cl.optString("name", "Muse"));
+    c.addView(renameInput);
+    c.addView(secondaryBtn("保存名字", v -> {
+      if (Store.renameClient(this, cid,
+          renameInput.getText().toString())) {
+        toast("已改名");
+        build();
+      } else toastLong("名字不能为空");
+    }));
     JSONArray scopes = cl.optJSONArray("scopes");
     c.addView(divider());
     c.addView(kvRow("已开通", scopeNames(
@@ -1829,6 +2624,8 @@ public class MainActivity extends Activity {
       LinearLayout uc = card();
       uc.addView(tv("这个 Muse 已是最高档 root 版，无需升档。",
           15, C_PRIMARY, true));
+      uc.addView(bodyText("桥模块配置好、桥通了之后，可以删除本 App，"
+          + "其他配置以后通过桥来改和修复。桥还没通之前先别删。"));
       if (!upgradeNote.isEmpty())
         uc.addView(tv(upgradeNote, 13, C_SUMMARY, false));
     }
@@ -1844,32 +2641,34 @@ public class MainActivity extends Activity {
     }
     rc.addView(devRegenBtn);
     if (!regenPromptText.isEmpty())
-      rc.addView(secondaryBtn("一键复制新版提示词", v -> {
-        boolean ok = copyTextVerified("muse-bridge-pair",
-            regenPromptText);
-        toastLong(ok ? "已复制新版提示词，旧的已失效"
-            : "复制没成功，再点一次");
-      }));
-    rc.addView(secondaryBtn("复制新中继提示词", v -> {
+      rc.addView(secondaryBtn("复制并打开 Muse", v -> copyAndOpenMuse(regenPromptText)));
+    rc.addView(secondaryBtn("复制新中继提示词并打开 Muse", v -> {
       java.util.List<String> fronts = AppRelay.frontUrls();
       if (fronts.isEmpty()) { toast("正在连接，稍等几秒再复制"); return; }
-      copyText("新中继提示词",
-          Store.relayResumePrompt(cm, fronts, Store.roomId(this),
-              AppRelay.distMetaYaml()),
-          "已复制，整段发给这个 Muse");
+      copyAndOpenMuse(Store.relayResumePrompt(cm, fronts,
+          Store.roomId(this), AppRelay.distMetaYaml("    ", 0, 1),
+          Store.label(this)));
     }));
     section("解绑");
     LinearLayout dc = card();
-    dc.addView(bodyText("解绑后，这个 Muse 不能再连这台手机。"));
-    dc.addView(dangerBtn("断开 / 解绑这个 Muse", v -> {
-      Store.revokeClient(this, cid);
-      if (Store.clients(this).length() == 0)
-        Store.setPairState(this, "idle", 0, "");
-      Store.audit(this, "已停止并撤销一个会话");
-      BridgeService.refreshNotification(this);
-      toast("已解绑");
-      go("home");
-    }));
+    dc.addView(bodyText("只解绑这一个，其他已配对的 Muse 不受影响。"
+        + "解绑后，这个 Muse 不能再连这台手机。"));
+    dc.addView(dangerBtn("断开 / 解绑这个 Muse", v ->
+      new AlertDialog.Builder(this)
+          .setTitle(I18n.tr(this, "解绑这个 Muse？"))
+          .setMessage(I18n.tr(this, "只解绑「" + cl.optString("name", "Muse")
+              + "」，其他 Muse 不受影响。"))
+          .setPositiveButton(I18n.tr(this, "解绑"), (d, w) -> {
+            Store.revokeClient(this, cid);
+            if (Store.clients(this).length() == 0)
+              Store.setPairState(this, "idle", 0, "");
+            Store.audit(this, "已停止并撤销一个会话");
+            BridgeService.refreshNotification(this);
+            toast("已解绑");
+            go("home");
+          })
+          .setNegativeButton(I18n.tr(this, "取消"), null)
+          .show()));
   }
 
   // ---------- Mode pages: one mode per page ----------
@@ -1877,8 +2676,8 @@ public class MainActivity extends Activity {
     section("配对");
     LinearLayout c = card();
     c.addView(bodyText(note));
-    autoRelayTv = noteText(c, autoRelayText.isEmpty()
-        ? "打开本页会自动检测连接…" : autoRelayText, C_PRIMARY, true);
+    autoRelayTv = noteText(c, relayNoteDisplay(), C_PRIMARY, true);
+    syncRelayNote();
     final String mode = Store.selectedMode(this);
     boolean started = mode.equals(Store.pairStartedMode(this));
     c.addView(primaryBtn(started ? "继续配对" : "开始配对", v -> {
@@ -1886,8 +2685,34 @@ public class MainActivity extends Activity {
       go("pairflow");
     }));
   }
+  /** Mode detail (v1.9.49): what it can do / needs / cannot do,
+   *  short bullets on the mode's own page before the checks. */
+  void modeDetail(String mode) {
+    section("这个模式");
+    LinearLayout c = card();
+    if ("adb".equals(mode)) {
+      c.addView(bullet("能做：免 root 全部功能，加上应用管理、系统设置、文件读写、诊断"));
+      c.addView(bullet("能做：不开无障碍也能读界面，后台虚拟屏里跑应用不打扰你"));
+      c.addView(bullet("能做：一键配好权限，改道直连免代理"));
+      c.addView(bullet("需要：Shizuku 已激活（无线调试或电脑激活一次），并授权本应用"));
+      c.addView(bullet("不能：装桥模块、改系统底层；重启后 Shizuku 可能要重新激活"));
+    } else if ("root".equals(mode)) {
+      c.addView(bullet("能做：以上全部，加上完整桥模块（多条连接自动切换、改道免代理）"));
+      c.addView(bullet("能做：超级岛审批、后台虚拟屏、文件分片续传、通知感知"));
+      c.addView(bullet("配置全部完成、桥通了之后，可以删除本 App，其他配置以后通过桥来改和修复"));
+      c.addView(bullet("需要：手机已 root（Magisk / KernelSU / SukiSU），授权本应用"));
+      c.addView(bullet("注意：配对成功后 Muse 会先说明再装模块，重启放最后一步"));
+    } else {
+      c.addView(bullet("能做：读界面、点击、滑动、输入文字、截图、通知感知"));
+      c.addView(bullet("能做：改道直连，只圈 Muse，其他应用不受影响"));
+      c.addView(bullet("需要：开无障碍和通知监听，不用电脑、不用 root"));
+      c.addView(bullet("不能：执行系统命令、取手机文件、后台虚拟屏；锁屏时受限"));
+      c.addView(bullet("以后想更强：已配对页一键升档，不用重新配对"));
+    }
+  }
   void buildModeNoroot() {
     header("免 root 版", "开启三项权限，再开始配对。", true);
+    modeDetail("noroot");
     section("权限");
     LinearLayout c = card();
     c.addView(row("无障碍", "读界面 / 点击 / 输入 / 截图 · 点此去开启",
@@ -1926,6 +2751,7 @@ public class MainActivity extends Activity {
   }
   void buildModeAdb() {
     header("ADB 版配对", "免 root，能力更全（需要 Shizuku）。", true);
+    modeDetail("adb");
     section("检测");
     LinearLayout c = card();
     c.addView(row("开发者选项", Shell.devOptionsOn(this) ? "已开启"
@@ -1963,8 +2789,15 @@ public class MainActivity extends Activity {
     LinearLayout a = card();
     // Exactly one primary action for the real Shizuku state.
     String szState = Shell.shizukuState(this);
-    if ("not_installed".equals(szState))
-      a.addView(primaryBtn("下载安装 Shizuku", v -> openShizukuInstall()));
+    if ("not_installed".equals(szState)) {
+      a.addView(tv("还没装 Shizuku：点下面直接下载安装，"
+          + "装好再回来激活。", 13, C_SUMMARY, false));
+      downloadStatusTv = bodyText(downloadStatusText);
+      if (!downloadStatusText.isEmpty()) a.addView(downloadStatusTv);
+      a.addView(primaryBtn("下载安装 Shizuku", v -> downloadShizuku()));
+      a.addView(secondaryBtn("夸克网盘下载 Shizuku（备用）",
+          v -> openShizukuInstall()));
+    }
     else if ("not_running".equals(szState))
       a.addView(primaryBtn("打开 Shizuku 激活（无线调试配对）", v -> {
         try {
@@ -1975,7 +2808,7 @@ public class MainActivity extends Activity {
     else if ("not_granted".equals(szState))
       a.addView(primaryBtn("请求 Shizuku 授权", v -> {
         if (!Shell.shizukuRequestPermission(43))
-          toastLong("授权请求没发出去，打开 Shizuku 手动授权 Muse Bridge");
+          toastLong("授权请求没发出去，打开 Shizuku 手动授权 Muse Phone Bridge");
       }));
     else
       a.addView(tv("Shizuku 已激活并授权，可以开始配对。",
@@ -1988,9 +2821,9 @@ public class MainActivity extends Activity {
             "已复制，电脑连上手机后在终端执行")));
     a.addView(secondaryBtn("重新检测", v -> { build(); toast("已重新检测"); }));
     addGuide(a, "开启流程",
-        "1 逐项开通上面四行\n"
+        "1 逐项开通上面四行（没装 Shizuku 先点「下载安装 Shizuku」直接下载安装）\n"
         + "2 Shizuku 里选无线调试配对并激活\n"
-        + "3 在 Shizuku 授权 Muse Bridge\n"
+        + "3 在 Shizuku 授权 Muse Phone Bridge\n"
         + "4 回本页重新检测\n"
         + "重启后需重新激活 Shizuku。");
     section("能力清单");
@@ -2110,6 +2943,7 @@ public class MainActivity extends Activity {
   }
   void buildModeRoot() {
     header("root 版配对", "能力最全。", true);
+    modeDetail("root");
     section("检测");
     LinearLayout c = card();
     c.addView(row("root 授权",
@@ -2123,7 +2957,7 @@ public class MainActivity extends Activity {
     c.addView(secondaryBtn("重新检测", v -> { build(); toast("已重新检测"); }));
     section("说明");
     LinearLayout n = card();
-    n.addView(bullet("点上面一行，在弹窗里允许 Muse Bridge"));
+    n.addView(bullet("点上面一行，在弹窗里允许 Muse Phone Bridge"));
     n.addView(bullet("未授权也可先配对，授权后生效，不用重新配对"));
     nextStep(Shell.rootReadyCached()
         ? "已授权，可以开始配对。"
@@ -2232,8 +3066,8 @@ public class MainActivity extends Activity {
     if ("root".equals(mode) && !Shell.rootReadyCached())
       shellNote = "root 未授权，授权后生效。";
     if (!shellNote.isEmpty()) c.addView(bodyText(shellNote));
-    autoRelayTv = noteText(c, autoRelayText.isEmpty()
-        ? "打开本页会自动检测连接…" : autoRelayText, C_PRIMARY, true);
+    autoRelayTv = noteText(c, relayNoteDisplay(), C_PRIMARY, true);
+    syncRelayNote();
     labelInput = input("设备标签（会出现在配对提示词里）", Store.label(this));
     c.addView(labelInput);
     String pairSt = Store.pairState(this);
@@ -2251,22 +3085,11 @@ public class MainActivity extends Activity {
     c.addView(pairRegenBtn);
     c.addView(bodyText("Muse 说旧链接连不上时点上面这个："
         + "换新链接并复制新版完整提示词，旧的作废，模式不变。"));
-    Bitmap qr = pairJson.isEmpty() ? null : qrBitmap(pairJson, dp(200));
-    if (qr != null) {
-      ImageView iv = new ImageView(this);
-      iv.setImageBitmap(qr);
-      LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(200), dp(200));
-      lp.gravity = Gravity.CENTER_HORIZONTAL;
-      lp.setMargins(0, dp(14), 0, dp(6));
-      iv.setLayoutParams(lp);
-      iv.setBackground(cardBg(0xFFFFFFFF));
-      iv.setPadding(dp(10), dp(10), dp(10), dp(10));
-      c.addView(iv);
-    }
     if (!pairText.isEmpty()) {
-      c.addView(primaryBtn("一键复制整段配对提示词（发给 Muse）", v ->
-          copyText("muse-bridge-pair", pairText,
-              "已复制整段，粘贴给你的 Muse")));
+      c.addView(primaryBtn("复制并打开 Muse", v ->
+          copyAndOpenMuse(pairText)));
+      c.addView(bodyText("复制后会打开 Muse，粘贴发送即可；"
+          + "打不开就手动打开 Muse 粘贴。"));
       c.addView(secondaryBtn("分享整段配对提示词", v -> {
         Intent send = new Intent(Intent.ACTION_SEND);
         send.setType("text/plain");
@@ -2351,7 +3174,8 @@ public class MainActivity extends Activity {
     c.addView(cardTitle("桥模块"));
     c.addView(bodyText("已内置在本 App 里。升到 root 版后，"
         + "告诉你的 Muse「装桥模块」，它会帮你装好。"
-        + "装好并确认能用之前，先别卸载本 App。"));
+        + "桥通了之后可以删除本 App，其他配置以后通过桥来改和修复；"
+        + "桥还没通之前先别删。"));
     final TextView st = noteText(c, "正在查看状态…", C_SUMMARY, false);
     new Thread(() -> {
       String text;
@@ -2394,11 +3218,123 @@ public class MainActivity extends Activity {
     c.addView(row("后台运行", "点此去开启（省电策略选无限制）",
         false, v -> KeepAlive.openBackgroundSettings(this)));
   }
+  /** 我的设备 (multi-device): this phone's own name (persisted,
+   *  carried into every new pairing prompt and shown to already
+   *  paired Muses when they next check status), plus every paired
+   *  Muse with its real online/last-seen state and its own unbind.
+   *  Other phones pair separately in their own app; this list is
+   *  who may connect to THIS phone. */
+  void addDevicesCard() {
+    section("我的设备");
+    LinearLayout c = card();
+    c.addView(bodyText("家里有几台手机，就在每台手机上装这个 App、"
+        + "各自配对一次。每台起个不一样的名字，比如「我的手机」"
+        + "「备用机」，Muse 就能分清是哪台、按名字找它。"
+        + "下面是这台手机，和已经配对、能连这台手机的 Muse。"));
+    c.addView(divider());
+    c.addView(kvRow("本机状态", Store.masterPaused(this)
+        || (BridgeService.instance != null
+            && BridgeService.instance.paused)
+        ? "已暂停连接" : relayStatusText()));
+    EditText nameInput = input("给这台手机起个名字",
+        dirtyDeviceName != null ? dirtyDeviceName : Store.label(this));
+    nameInput.addTextChangedListener(new TextWatcher() {
+      public void beforeTextChanged(CharSequence s, int a, int b, int n) {}
+      public void onTextChanged(CharSequence s, int a, int b, int n) {
+        dirtyDeviceName = s.toString();
+      }
+      public void afterTextChanged(Editable s) {}
+    });
+    c.addView(nameInput);
+    c.addView(secondaryBtn("保存本机名字", v -> {
+      String name = nameInput.getText().toString().trim();
+      if (name.isEmpty()) { toastLong("名字不能为空"); return; }
+      Store.setLabel(this, name);
+      dirtyDeviceName = null;
+      toastLong("已保存。之后生成的配对提示词会用这个名字，"
+          + "已配对的 Muse 下次查看状态时也会看到新名字");
+      buildPreserveScroll();
+    }));
+    c.addView(bodyText("改名不用重新配对。名字会一直记在这台手机上，"
+        + "重启也不会丢。"));
+    JSONArray clients = Store.clients(this);
+    c.addView(divider());
+    c.addView(cardTitle("已配对的 Muse（" + clients.length() + " 个）"));
+    if (clients.length() == 0) {
+      c.addView(bodyText("还没配对。去「配对」页选个模式，"
+          + "把提示词发给你的 Muse 就能配上。"));
+      c.addView(primaryBtn("去配对", v -> go("home")));
+    } else {
+      c.addView(bodyText("在线是按它最后一次发指令的时间算的："
+          + "5 分钟内发过指令显示在线，超过就显示离线"
+          + "和最后在线时间。点一行可以改它的名字或升档。"));
+      for (int i = 0; i < clients.length(); i++) {
+        JSONObject cl = clients.optJSONObject(i);
+        if (cl == null) continue;
+        final String cid = cl.optString("clientId");
+        final String cname = cl.optString("name", "Muse");
+        LinearLayout r = new LinearLayout(this);
+        r.setOrientation(LinearLayout.HORIZONTAL);
+        r.setGravity(Gravity.CENTER_VERTICAL);
+        r.setPadding(0, dp(12), 0, dp(4));
+        LinearLayout texts = new LinearLayout(this);
+        texts.setOrientation(LinearLayout.VERTICAL);
+        texts.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1));
+        texts.addView(tv(cname, 17, C_ON, true));
+        texts.addView(tv(Store.modeName(Store.clientMode(cl))
+            + " · " + clientOnlineText(cl), 13,
+            clientOnline(cl) ? C_PRIMARY : C_SUMMARY, false));
+        r.addView(texts);
+        r.addView(tv("›", 22, C_SUMMARY, false));
+        r.setOnClickListener(v -> { deviceId = cid; go("device"); });
+        c.addView(r);
+        c.addView(dangerBtn("解绑「" + cname + "」", v ->
+          new AlertDialog.Builder(this)
+              .setTitle(I18n.tr(this, "解绑这个 Muse？"))
+              .setMessage(I18n.tr(this, "只解绑「" + cname + "」，"
+                  + "其他 Muse 和这台手机的名字都不受影响。"
+                  + "解绑后，它不能再连这台手机。"))
+              .setPositiveButton(I18n.tr(this, "解绑"), (d, w) -> {
+                Store.revokeClient(this, cid);
+                if (Store.clients(this).length() == 0)
+                  Store.setPairState(this, "idle", 0, "");
+                Store.audit(this, "已停止并撤销一个会话");
+                BridgeService.refreshNotification(this);
+                toast("已解绑");
+                buildPreserveScroll();
+              })
+              .setNegativeButton(I18n.tr(this, "取消"), null)
+              .show()));
+        if (i < clients.length() - 1) c.addView(divider());
+      }
+    }
+  }
   void buildPanel() {
     header("面板", null, false);
+    section("总开关");
+    LinearLayout mc2 = card();
+    boolean mp = Store.masterPaused(this);
+    mc2.addView(bodyText(mp
+        ? "已暂停：中继、后台、其他 AI 连接、改道直连全停，App 静默。配对保留，打开自动恢复。"
+        : "打开时正常连接。关掉会暂停所有中继和后台，配对保留，随时打开恢复。"));
+    mc2.addView(row("连接总开关", mp ? "已暂停" : "运行中", !mp, v -> {
+      Intent s = new Intent(this, BridgeService.class)
+          .setAction(mp ? BridgeService.ACTION_RESUME
+              : BridgeService.ACTION_PAUSE);
+      if (Build.VERSION.SDK_INT >= 26) startForegroundService(s);
+      else startService(s);
+      toast(mp ? "正在恢复连接" : "已暂停全部连接和后台");
+      build();
+    }));
+    addDevicesCard();
+    addDiagCard();
     addRerouteCard();
     addRelayCard();
+    addMcpCard();
+    addStableCard();
+    addLangCard();
     addKeepAliveCard();
+    addAutomationCard();
     addModuleCard();
     section("连接管理");
     LinearLayout cc = card();
@@ -2485,5 +3421,162 @@ public class MainActivity extends Activity {
         build();
       }));
     sc.addView(secondaryBtn("刷新", v -> build()));
+  }
+
+  void addAutomationCard() {
+    section("自动化");
+    LinearLayout c = card();
+    JSONArray arr = Store.automations(this);
+    c.addView(bodyText(arr.length() == 0
+        ? "还没有自动化。让 Muse 帮你建：比如某个应用来通知时提醒你，或每天固定时间打开某个应用。建好后手机自己执行，不用 Muse 在线。"
+        : "共 " + arr.length() + " 条，手机本地执行。"));
+    for (int i = 0; i < arr.length(); i++) {
+      JSONObject a = arr.optJSONObject(i);
+      if (a == null) continue;
+      final String aid = a.optString("id");
+      String desc = "notification".equals(a.optString("trigger"))
+          ? "通知触发" + (a.optString("package").isEmpty() ? "" : " · " + a.optString("package"))
+              + (a.optString("keyword").isEmpty() ? "" : " · 含「" + a.optString("keyword") + "」")
+          : "每天 " + String.format("%02d:%02d", a.optInt("hour"), a.optInt("minute"));
+      desc += " → " + ("open_app".equals(a.optString("action"))
+          ? "打开应用 " + a.optString("openPackage")
+          : "提醒我" + (a.optString("text").isEmpty() ? ""
+              : "：" + a.optString("text")));
+      boolean en2 = a.optBoolean("enabled", true);
+      c.addView(row(a.optString("name", "自动化"), desc, en2, v -> {
+        Store.setAutomationEnabled(this, aid, !en2);
+        AutomationEngine.scheduleAlarms(this);
+        toast(en2 ? "已停用这条自动化" : "已启用这条自动化");
+        buildPreserveScroll();
+      }));
+      c.addView(secondaryBtn("删除「" + a.optString("name", "自动化") + "」", v -> {
+        Store.removeAutomation(this, aid); build();
+      }));
+    }
+    c.addView(primaryBtn("复制创建提示词并打开 Muse", v ->
+        copyAndOpenMuse("帮我在这台手机上建一条自动化：先问我想在什么情况下触发（某个应用的通知含某个词，或每天几点），触发后做什么（提醒我，或打开某个应用），确认后用 automation_add 建好，再用 automation_list 核对给我看。")));
+  }
+  void addMcpCard() {
+    section("其他 AI 连接（MCP）");
+    LinearLayout c = card();
+    boolean on = McpServer.enabled(this);
+    c.addView(bodyText("让其他 AI 用令牌连接。银行和支付应用始终拦截。"));
+    c.addView(row("MCP 服务",
+        on ? "地址 " + McpServer.endpoint(this) : "默认关闭", on, v -> {
+          McpServer.setEnabled(this, !on); buildPreserveScroll();
+        }));
+    if (on) {
+      c.addView(kvRow("连接地址", McpServer.endpoint(this)));
+      c.addView(kvRow("令牌", McpServer.token(this)));
+      c.addView(primaryBtn("一键复制连接配置", v -> {
+        boolean ok = copyTextVerified("mcp-config",
+            McpServer.configJson(this));
+        toastLong(ok ? "连接配置已复制，粘到其他 AI 的设置里"
+            : "复制没成功，再点一次");
+      }));
+      c.addView(secondaryBtn("换一个令牌（旧的立即失效）", v -> {
+        McpServer.rotateToken(this);
+        toastLong("令牌已换新，重新复制连接配置给其他 AI");
+        buildPreserveScroll();
+      }));
+      boolean sess = McpServer.sessionOpen();
+      c.addView(row("会话", "息屏自动关闭", sess, v -> {
+        McpServer.setSession(!sess); buildPreserveScroll();
+      }));
+      if (McpServer.lanIp().isEmpty())
+        c.addView(bodyText("还没连上 Wi-Fi，其他 AI 暂时找不到这台手机。"));
+    }
+  }
+  void addStableCard() {
+    section("稳定通道");
+    LinearLayout c = card();
+    c.addView(bodyText("可选，不配也能正常配对。配上你自己的固定地址后，"
+        + "手机会连上去守着，通了才优先走它；没通不会假装通了。"
+        + "三种模式都能配。"));
+    SharedPreferences sp = getSharedPreferences("bridge", 0);
+    EditText cf = input("Cloudflare 地址（https://xxx.pages.dev）",
+        sp.getString("stable_cf_url", ""));
+    c.addView(cf);
+    EditText tl = input("Tailscale 地址（http://100.x.x.x:18767）",
+        sp.getString("stable_tl_url", ""));
+    c.addView(tl);
+    // Live truth per leg + free fallback state.
+    for (String u : AppRelay.stableFrontUrls(this)) {
+      String st = StableRelay.statusText(u);
+      c.addView(kvRow(u, "live".equals(st) ? "已连通，优先走这个"
+          : "error".equals(st) ? "连不上，正在重试"
+          : "正在连接…"));
+    }
+    c.addView(kvRow("免费备用连接",
+        ServeoFallback.isPublished() ? "已接通，随机连接全断时用它"
+            : ServeoFallback.isRunning() ? "正在尝试接通…"
+            : "待命，随机连接全断时自动启用"));
+    TextView out = tv("", 13, C_SECONDARY, false);
+    c.addView(secondaryBtn("保存并检测", v -> {
+      String cfRaw = cf.getText().toString().trim();
+      String tlRaw = tl.getText().toString().trim();
+      if (!cfRaw.isEmpty()
+          && StableRelay.validate("cf", cfRaw).isEmpty()) {
+        out.setText("Cloudflare 地址不对：要 https:// 开头，"
+            + "像 https://xxx.pages.dev，不要带路径。");
+        return;
+      }
+      if (!tlRaw.isEmpty()
+          && StableRelay.validate("tl", tlRaw).isEmpty()) {
+        out.setText("Tailscale 地址不对：要像 "
+            + "http://100.x.x.x:18767（100 开头的地址）。");
+        return;
+      }
+      sp.edit().putString("stable_cf_url",
+              StableRelay.validate("cf", cfRaw))
+          .putString("stable_tl_url",
+              StableRelay.validate("tl", tlRaw)).apply();
+      StableRelay.stopAll();
+      out.setText("检测中…");
+      new Thread(() -> {
+        StringBuilder sb = new StringBuilder();
+        if (!cfRaw.isEmpty()) {
+          String[] r = StableRelay.probe(this, "cf", cfRaw);
+          sb.append("Cloudflare ").append("1".equals(r[0])
+              ? "✓ 已连通，以后优先走这个"
+              : "✗ 没连通，检查地址和部署").append("\n");
+        }
+        if (!tlRaw.isEmpty()) {
+          String[] r = StableRelay.probe(this, "tl", tlRaw);
+          sb.append("Tailscale ").append("1".equals(r[0])
+              ? "✓ 已连通，以后优先走这个"
+              : "✗ 没连通，确认手机 Tailscale 开着、"
+                  + "那台机器上的中继服务在运行").append("\n");
+        }
+        String r2 = sb.length() == 0
+            ? "还没填写，先看下面任意一份指引配好再填。"
+            : sb.toString().trim();
+        handler.post(() -> { out.setText(r2); buildPreserveScroll(); });
+      }).start();
+    }));
+    c.addView(out);
+    addGuide(c, "Cloudflare 怎么配",
+        "1. 点下面 Cloudflare 按钮，用你自己的账号注册或登录（免费）。\n"
+        + "2. 在 Cloudflare 页面点右上角头像，进 My Profile，再进 API Tokens，点 Create Token。\n"
+        + "3. 权限勾 Workers Scripts 编辑、Pages 编辑、Account Settings 查看，创建后复制令牌。\n"
+        + "4. 把令牌只发给你自己的 Muse，说「用 deploy_own_cf.mjs 部署到我的 Cloudflare」。它会回你一个 pages.dev 地址。令牌别发给其他人，部署完可以在 Cloudflare 页面里删掉。\n"
+        + "5. 把地址粘到上面第一行，点「保存并检测」，出现 ✓ 就是配好了。");
+    c.addView(secondaryBtn("打开 Cloudflare（用你自己的账号）",
+        v -> openUrl("https://dash.cloudflare.com/sign-up")));
+    addGuide(c, "Tailscale 怎么配",
+        "1. 点下面 Tailscale 按钮注册或登录，手机和 Muse 所在的那台机器登同一个账号。\n"
+        + "2. 让你的 Muse 从公开仓库 relay 目录取中继服务程序启动（端口 18767），并把那台机器 100 开头的地址告诉你。\n"
+        + "3. 把地址填到上面第二行，样子是 http://100.x.x.x:18767。\n"
+        + "4. 点「保存并检测」，出现 ✓ 就是配好了。手机上 Tailscale 要保持打开。");
+    c.addView(secondaryBtn("打开 Tailscale（用你自己的账号）",
+        v -> openUrl("https://login.tailscale.com/start")));
+  }
+  void addLangCard() {
+    section("语言");
+    LinearLayout c = card();
+    String m = I18n.mode(this);
+    c.addView(row("跟随系统", "", "auto".equals(m), v -> { I18n.setMode(this, "auto"); build(); }));
+    c.addView(row("中文", "", "zh".equals(m), v -> { I18n.setMode(this, "zh"); build(); }));
+    c.addView(row("英文", "", "en".equals(m), v -> { I18n.setMode(this, "en"); build(); }));
   }
 }

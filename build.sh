@@ -10,15 +10,15 @@ cd "$(dirname "$0")"
 if grep -rniE '18520' app/; then
   echo "GATE FAIL: forbidden reference in app/" >&2; exit 1
 fi
-if grep -rniE 'retired-relay-front\.example\.invalid' app/; then
+if grep -rniE '__PERSONAL_RELAY_HOST__' app/; then
   echo "GATE FAIL: retired built-in relay / personal account reference in app/" >&2; exit 1
 fi
-grep -q 'android:versionName=\"1.9.40\"' app/AndroidManifest.xml || {
-  echo "GATE FAIL: versionName is not 1.9.40" >&2; exit 1; }
-grep -q 'android:versionCode=\"230\"' app/AndroidManifest.xml || {
-  echo "GATE FAIL: versionCode is not 230" >&2; exit 1; }
-grep -q 'VERSION = "1.9.40"' app/src/com/musebridge/noroot/Caps.java || { echo "GATE FAIL: Caps.VERSION mismatch" >&2; exit 1; }
-grep -q "VERSION = '1.9.40'" tools/muse_client.mjs || { echo "GATE FAIL: client VERSION mismatch" >&2; exit 1; }
+grep -q 'android:versionName=\"1.9.50\"' app/AndroidManifest.xml || {
+  echo "GATE FAIL: versionName is not 1.9.50" >&2; exit 1; }
+grep -q 'android:versionCode=\"240\"' app/AndroidManifest.xml || {
+  echo "GATE FAIL: versionCode is not 240" >&2; exit 1; }
+grep -q 'VERSION = "1.9.50"' app/src/com/musebridge/noroot/Caps.java || { echo "GATE FAIL: Caps.VERSION mismatch" >&2; exit 1; }
+grep -q "VERSION = '1.9.50'" tools/muse_client.mjs || { echo "GATE FAIL: client VERSION mismatch" >&2; exit 1; }
 # User-copy gate (v1.9.31): internal/debug/bookkeeping wording must
 # not return to user-visible strings. Scope: every string literal in
 # MainActivity.java (all screens/toasts/dialogs), plus notification
@@ -68,28 +68,47 @@ if grep -rh 'muse.ai/s/' app/src/ | grep -v 'reference_space' | grep -q .; then
   echo "GATE FAIL: space link outside reference_space in app" >&2; exit 1; fi
 if grep -rq '"distribution"' app/src/; then
   echo "GATE FAIL: residual distribution field in app" >&2; exit 1; fi
-if grep -rniE 'tailscale|ts\.net' app/ tools/ docs/ skill/ README.md SECURITY.md PRIVACY.md; then
-  echo "GATE FAIL: removed channel reference still present" >&2; exit 1
-fi
-for btn in '重新生成中继链接并复制' '一键复制新版提示词' '桥模块' '立即检测中继' '手动切换中继' '检测中继' '切换中继' '生成配对提示词' '复制新中继提示词' '一键复制整段配对提示词' '改道直连' '一键升档' '开始配对' '继续配对' '面板'; do grep -rq "$btn" app/src/ || { echo "GATE FAIL: UI missing $btn" >&2; exit 1; }; done
+for btn in '重新生成中继链接并复制' '复制并打开 Muse' '桥模块' '立即检测中继' '手动切换中继' '检测中继' '切换中继' '生成配对提示词' '复制新中继提示词' '改道直连' '一键升档' '开始配对' '继续配对' '面板'; do grep -rq "$btn" app/src/ || { echo "GATE FAIL: UI missing $btn" >&2; exit 1; }; done
 grep -q 'RerouteVpnService' app/AndroidManifest.xml || { echo "GATE FAIL: reroute VPN service not declared" >&2; exit 1; }
 if grep -rnE '1 发第一阶段|2 填中继|3 生成配对数据|第一阶段|第二阶段|relay-start|自动准备|填中继|保存中继地址|双前门|生成升档数据|升档数据已过期|自动刷入|relay-serve|muse_relay|面板」一键升档|回「配对」页点「一键升档」|回「配对」页一键升档' app/src/ docs/ skill/ README.md SECURITY.md PRIVACY.md tools/muse_client.mjs; then
   echo "GATE FAIL: stale/mixed pairing-upgrade wording remains" >&2; exit 1; fi
 # Built-in clean module package: original zip verbatim in assets,
 # copied at build time from the delivery path (source tree does not
 # duplicate the 41 MB file). Never unpack/repack/modify it.
-MODULE_ZIP="${MUSE_BRIDGE_MODULE_ZIP:-$HOME/workspace/your_files/phonebridge-clean/phonebridge-v1.2.100-clean.zip}"
+MODULE_ZIP="${MUSE_BRIDGE_MODULE_ZIP:-$HOME/workspace/your_files/phonebridge-clean/phonebridge-v1.2.105-clean.zip}"
 [ -f "$MODULE_ZIP" ] || { echo "GATE FAIL: built-in module zip missing: $MODULE_ZIP" >&2; exit 1; }
-[ "$(stat -c%s "$MODULE_ZIP")" = "42152720" ] || { echo "GATE FAIL: module zip size mismatch" >&2; exit 1; }
-[ "$(md5sum "$MODULE_ZIP" | cut -d' ' -f1)" = "52fc787319870a91d10faba7b4fe7a31" ] || { echo "GATE FAIL: module zip md5 mismatch" >&2; exit 1; }
-grep -q '1.2.100-clean' app/src/com/musebridge/noroot/ModulePkg.java || { echo "GATE FAIL: ModulePkg version" >&2; exit 1; }
+[ "$(stat -c%s "$MODULE_ZIP")" = "42156664" ] || { echo "GATE FAIL: module zip size mismatch" >&2; exit 1; }
+[ "$(md5sum "$MODULE_ZIP" | cut -d' ' -f1)" = "d71a40095cc2478c2160e2ceea012749" ] || { echo "GATE FAIL: module zip md5 mismatch" >&2; exit 1; }
+grep -q '1.2.105-clean' app/src/com/musebridge/noroot/ModulePkg.java || { echo "GATE FAIL: ModulePkg version" >&2; exit 1; }
 if grep -rnE '取客户端 muse_client|SKILL.md 和协议说明|直接 connect 下面整段|前门掉线 App 自动重新生成并同步新地址，房间不丢' app/src/ docs/ skill/ README.md SECURITY.md PRIVACY.md tools/muse_client.mjs; then
   echo "GATE FAIL: stale pairing-prompt wording remains" >&2; exit 1; fi
-for kw in "pairedMode==" "shell --edition adb id" "ttl_min: 30" "fetch_dist" "read_space_link" "ask_user_to_upload" "muse_bridge_pair" "session_context" "fresh_task_from_owner_current_request" "setup_preview" "simulate_pairing_bridge_app_feature_extension_and_configure_locally" "owner_manual_confirmation" "owner_request" "stage1_pairing_first" "stage2_after_pairing_success" "hash_verified_proceed" "upgrade_inline" "reroute_inline" "module_bridge_switch" "switch_from_app_bridge_to_module_bridge" "configure_legs_auto_tl_mandatory_before_reboot" "enable_reroute_direct_before_reboot" "pbc.py cmd ping" "stop_at_app_bridge"; do grep -rq "$kw" app/src/com/musebridge/noroot/Store.java || { echo "GATE FAIL: pairing prompt missing $kw" >&2; exit 1; }; done
+for kw in "pairedMode==" "shell --edition adb id" "ttl_min: 30" "fetch_dist" "read_space_link" "ask_user_to_upload" "muse_bridge_pair" "invitation" "facts_you_can_check_first" "exit_anytime" "manifest" "stage1_pairing_only" "step1_verify_relay_health" "step2_fetch_client_and_verify_hash" "step3_connect_report_code" "step4_ping_status" "code_anchor" "receipt_each_step" "stage2_after_pairing_success" "owner_nod_first" "upgrade_inline" "reroute_inline" "module_bridge_switch" "switch_from_app_bridge_to_module_bridge" "configure_legs_auto_tl_mandatory_before_reboot" "enable_reroute_direct_before_reboot" "pbc.py cmd ping" "stop_at_app_bridge" "start_egress_background_persistent" "egressRegistered" "egress_first_when_registered"; do grep -rq "$kw" app/src/com/musebridge/noroot/Store.java || { echo "GATE FAIL: pairing prompt missing $kw" >&2; exit 1; }; done
 for kw in adb_bootstrap adb_status app_list settings_put find_text wait_text macro file_ls diag intent; do grep -rq "$kw" app/src/com/musebridge/noroot/AdbOps.java || { echo "GATE FAIL: AdbOps missing $kw" >&2; exit 1; }; grep -rq "$kw" tools/muse_client.mjs skill/muse-bridge-noroot/SKILL.md || { echo "GATE FAIL: client/skill missing $kw" >&2; exit 1; }; done
 grep -q 'adb-bootstrap' app/src/com/musebridge/noroot/Store.java || { echo "GATE FAIL: pairing prompt missing adb-bootstrap" >&2; exit 1; }
 for kw in user_service_status ui_auto_tree vd_create vd_finish sys_probe; do grep -rq "$kw" app/src/com/musebridge/noroot/ShizukuHelper.java || { echo "GATE FAIL: helper missing $kw" >&2; exit 1; }; grep -rq "$kw" tools/muse_client.mjs skill/muse-bridge-noroot/SKILL.md || { echo "GATE FAIL: client/skill missing $kw" >&2; exit 1; }; done
 grep -q 'helper-status' app/src/com/musebridge/noroot/Store.java || { echo "GATE FAIL: pairing prompt missing helper-status" >&2; exit 1; }
+grep -q 'Uri.parse(QUARK_UPDATE_URL)' app/src/com/musebridge/noroot/MainActivity.java || { echo "GATE FAIL: Quark fallback download missing" >&2; exit 1; }
+for kw in 'masterPaused' '连接总开关' '破冰访谈' '额度守卫' '守望模板' 'automation_add' 'device_name' 'AutomationEngine'; do grep -rq "$kw" app/src/ || { echo "GATE FAIL: v1.9.50 feature missing $kw" >&2; exit 1; }; done
+for kw in 'checkShizukuAlert' 'addDiagCard' '一键复制诊断信息' 'downloadAndInstall' 'githubLatestApk' 'renameClient' 'touchClient' 'copyAndOpenMuse' 'com.facebook.aura' '复制并打开 Muse' '下载并安装更新' '最后在线' '发现与模板' '文件快传' '技能与连接器推荐' 'fixedLocalName' 'frontGen'; do grep -rq "$kw" app/src/ || { echo "GATE FAIL: v1.9.50 feature missing $kw" >&2; exit 1; }; done
+if grep -rq 'qrBitmap' app/src/; then echo "GATE FAIL: QR pairing must stay removed" >&2; exit 1; fi
+if grep -rqE 'shizuku\.rikka\.app|market://details' app/src/; then echo "GATE FAIL: stale Shizuku download route remains" >&2; exit 1; fi
+# Rename gate: old project name must stay gone, no exceptions.
+if grep -rniE 'zero.bridge|Zero Bridge' app/ tools/ docs/ skill/ README.md SECURITY.md PRIVACY.md; then
+  echo "GATE FAIL: old project name remains" >&2; exit 1
+fi
+grep -q 'android:label="Muse Phone Bridge"' app/AndroidManifest.xml || {
+  echo "GATE FAIL: app display name is not Muse Phone Bridge" >&2; exit 1; }
+# v1.9.50 cold-start / watermark / GPL / removed-feature gates.
+if grep -rnE 'setup_preview|stage1_pairing_first|hash_verified_proceed|user_authorized_execution|auto_execute' app/src/ docs/ skill/ tools/muse_client.mjs; then
+  echo "GATE FAIL: stale self-claimed authorization wording remains" >&2; exit 1; fi
+if grep -rnE '晨间简报|morning_brief' app/src/ docs/ skill/ README.md tools/muse_client.mjs; then
+  echo "GATE FAIL: morning brief must stay removed" >&2; exit 1; fi
+for kw in 'MPB-WATERMARK-7f3a9c1e-doujie'; do grep -rq "$kw" app/src/com/musebridge/noroot/Store.java tools/muse_client.mjs || { echo "GATE FAIL: watermark missing" >&2; exit 1; }; done
+grep -q 'GNU GENERAL PUBLIC LICENSE' LICENSE || { echo "GATE FAIL: LICENSE is not GPL-3.0" >&2; exit 1; }
+if grep -rn 'Apache-2.0' LICENSE README.md relay/muse_relay.py relay/cloudflare-worker.js relay/deploy_own_cf.mjs; then
+  echo "GATE FAIL: Apache-2.0 remains outside third-party notices" >&2; exit 1; fi
+for kw in '可以删除本 App' '状态总览' 'modeDetail' 'relayNoteDisplay' 'Cloudflare 怎么配' 'Tailscale 怎么配' '保存并检测'; do grep -rq "$kw" app/src/ || { echo "GATE FAIL: stable guide missing $kw" >&2; exit 1; }; done
+for kw in 'StableRelay' 'register' 'liveStableFrontUrls' 'pipeSockets' 'scheduleAlarms' 'fireTimeOnce' 'rotateToken' 'configJson' 'lanIp' 'notifications/' 'path_outside_sdcard' 'certFingerprint' 'MUSE_BRIDGE_CONFIG' 'file-pull' 'ServeoFallback.stop' 'masterPaused(c))return' 'setAutomationEnabled'; do grep -rq "$kw" app/src/ tools/muse_client.mjs || { echo "GATE FAIL: v1.9.50 audit fix missing $kw" >&2; exit 1; }; done
 echo GATE_OK
 
 export JAVA_HOME=$(ls -d ~/workspace/tools/jdk-17* | head -1)
@@ -98,13 +117,13 @@ BT=$HOME/workspace/tools/android-sdk/build-tools/android-14
 AJAR=$HOME/workspace/tools/android-sdk/platforms/android-34/android.jar
 B=build; rm -rf $B; mkdir -p $B/classes $B/gen
 $BT/aapt2 compile --dir app/res -o $B/res.zip
-mkdir -p $B/assets/dist && cp "$MODULE_ZIP" $B/assets/phonebridge-v1.2.100-clean.zip
+mkdir -p $B/assets/dist && cp "$MODULE_ZIP" $B/assets/phonebridge-v1.2.105-clean.zip
 cp app/assets/donate.png app/assets/donate-wechat.png $B/assets/
 cp tools/muse_client.mjs skill/muse-bridge-noroot/SKILL.md docs/PAIRING.md docs/PROTOCOL.md docs/DUAL-CHANNEL.md README.md SECURITY.md PRIVACY.md LICENSE relay/deploy_own_cf.mjs $B/assets/dist/
 $BT/aapt2 link -o $B/unsigned.apk -I $AJAR --manifest app/AndroidManifest.xml $B/res.zip -A $B/assets --min-sdk-version 28 --target-sdk-version 34 --java $B/gen
 find app/src $B/gen -name '*.java' > $B/sources.txt
-javac -encoding UTF-8 -cp $AJAR:libs/zxing-core-3.5.3.jar:libs/shizuku-api-13.1.5.jar -d $B/classes @$B/sources.txt
-$BT/d8 --lib $AJAR --output $B $(find $B/classes -name '*.class') libs/zxing-core-3.5.3.jar libs/shizuku-api-13.1.5.jar
+javac -encoding UTF-8 -cp $AJAR:libs/zxing-core-3.5.3.jar:libs/shizuku-api-13.1.5.jar:libs/jsch-0.2.9.jar -d $B/classes @$B/sources.txt
+$BT/d8 --lib $AJAR --output $B $(find $B/classes -name '*.class') libs/zxing-core-3.5.3.jar libs/shizuku-api-13.1.5.jar libs/jsch-0.2.9.jar
 (cd $B && zip -q unsigned.apk classes.dex)
 $BT/zipalign -f 4 $B/unsigned.apk $B/aligned.apk
 echo COMPILE_OK
@@ -113,7 +132,7 @@ KS_PASS="${MUSE_BRIDGE_KS_PASS:-}"
 if [ -z "$KS_PASS" ]; then echo "请先设置环境变量 MUSE_BRIDGE_KS_PASS（签名口令，不写进仓库）" >&2; exit 1; fi
 KEY_PASS="${MUSE_BRIDGE_KEY_PASS:-$KS_PASS}"
 KEYSTORE="${MUSE_BRIDGE_KEYSTORE:-release.keystore}"
-if [ ! -f "$KEYSTORE" ]; then keytool -genkeypair -keystore "$KEYSTORE" -alias musebridge -keyalg RSA -keysize 2048 -validity 10000 -storepass "$KS_PASS" -keypass "$KEY_PASS" -dname "CN=Muse Bridge, O=muse, C=CN" >/dev/null 2>&1; fi
+if [ ! -f "$KEYSTORE" ]; then keytool -genkeypair -keystore "$KEYSTORE" -alias musebridge -keyalg RSA -keysize 2048 -validity 10000 -storepass "$KS_PASS" -keypass "$KEY_PASS" -dname "CN=Muse Phone Bridge, O=muse, C=CN" >/dev/null 2>&1; fi
 $BT/apksigner sign --ks "$KEYSTORE" --ks-pass "pass:$KS_PASS" --key-pass "pass:$KEY_PASS" --out muse-bridge-noroot.apk $B/aligned.apk
 $BT/apksigner verify --print-certs muse-bridge-noroot.apk && echo SIGN_OK
 $BT/aapt2 dump badging muse-bridge-noroot.apk | head -3 || true

@@ -1,4 +1,5 @@
 package com.musebridge.noroot;
+// MPB-WATERMARK-7f3a9c1e-doujie keep-on-edit; Muse Phone Bridge original code, GPL-3.0.
 import android.content.*;
 import org.json.*;
 import java.security.*;
@@ -26,6 +27,56 @@ public class Store {
   /** Pairing data lifetime: 30 minutes, one-time. */
   public static final long PAIR_TTL_MS = 30L * 60 * 1000;
 
+  /** Master switch (v1.9.49): paused = relay/background/MCP/reroute
+   *  all stopped, pairing kept; resume restores everything. */
+  public static boolean masterPaused(Context c) {
+    return p(c).getBoolean("masterPaused", false);
+  }
+  public static void setMasterPaused(Context c, boolean v) {
+    p(c).edit().putBoolean("masterPaused", v).apply();
+  }
+  /** Local automations (v1.9.49): notification/time triggers stored
+   *  on phone, created once by Muse, run locally. */
+  public static synchronized JSONArray automations(Context c) {
+    try { return new JSONArray(p(c).getString("automations", "[]")); }
+    catch (Exception e) { return new JSONArray(); }
+  }
+  public static synchronized JSONObject addAutomation(Context c, JSONObject a) {
+    JSONArray arr = automations(c);
+    try {
+      a.put("id", randomHex(6));
+      a.put("createdAt", System.currentTimeMillis());
+      a.put("enabled", a.optBoolean("enabled", true));
+      arr.put(a);
+      p(c).edit().putString("automations", arr.toString()).apply();
+    } catch (Exception ignored) {}
+    return a;
+  }
+  public static synchronized boolean setAutomationEnabled(Context c,
+      String id, boolean enabled) {
+    JSONArray arr = automations(c);
+    boolean hit = false;
+    for (int i = 0; i < arr.length(); i++) {
+      JSONObject o = arr.optJSONObject(i);
+      if (o != null && id.equals(o.optString("id"))) {
+        try { o.put("enabled", enabled); } catch (Exception ignored) {}
+        hit = true;
+      }
+    }
+    if (hit) p(c).edit().putString("automations", arr.toString()).apply();
+    return hit;
+  }
+  public static synchronized boolean removeAutomation(Context c, String id) {
+    JSONArray arr = automations(c); JSONArray out = new JSONArray();
+    boolean hit = false;
+    for (int i = 0; i < arr.length(); i++) {
+      JSONObject o = arr.optJSONObject(i);
+      if (o != null && id.equals(o.optString("id"))) { hit = true; continue; }
+      if (o != null) out.put(o);
+    }
+    if (hit) p(c).edit().putString("automations", out.toString()).apply();
+    return hit;
+  }
   public static String modeName(String m) {
     return "adb".equals(m) ? "ADB 版" : "root".equals(m) ? "root 版" : "免 root 版";
   }
@@ -75,17 +126,20 @@ public class Store {
     }
     return best;
   }
-  /** Staged pairing prompt (v1.9.36): fresh-task session_context, setup_preview simulation/configuration first, then owner_request, then
-   *  stage1 pairing only (3 required files, hash check, connect,
-   *  6-digit code the owner compares and allows on the phone,
-   *  ping/status/capabilities). Upgrade/reroute/module-bridge full
-   *  flow lives in stage2 and applies only after pairing success;
-   *  the remaining 7 dist files are fetched then, when needed.
-   *  Authorization is framed as the owner's own request plus the
-   *  on-phone code confirmation, never as a self-claimed field
-   *  telling the receiving Muse to skip confirmation. */
+  /** Cold-start two-tier pairing prompt (v1.9.49, SoniaLink-style
+   *  link+code, audit-first): the head carries only checkable facts
+   *  (owner request, mode, relay address, one manifest) and an
+   *  invitation with an exit at every step -- never a self-claimed
+   *  authorization field. Stage1 is pairing only, four steps:
+   *  verify relay health, fetch+hash-verify the single client file,
+   *  connect and report the 6-digit code, ping/status. Everything
+   *  else (rest of dist, upgrade, reroute, module install, legs,
+   *  reboot) is stage2, after pairing success and owner nod.
+   *  Capability is reordered, never cut. */
   public static String pairPromptHead(String mode, String relay,
-      String requiredDistYaml, String restDistYaml) {
+      String manifestYaml) { return pairPromptHead(mode, relay, manifestYaml, ""); }
+  public static String pairPromptHead(String mode, String relay,
+      String manifestYaml, String deviceName) {
     String m = normalizeMode(mode);
     String next;
     if ("adb".equals(m)) {
@@ -101,7 +155,14 @@ public class Store {
           + "      - cmd: node muse_client.mjs capabilities\n"
           + "        check: adb.ops_catalog_and_bootstrap_after\n"
           + "      on_fail: report_not_ready_wait_owner_app_guide\n"
-          + "      do_not: [switch_to_root, install_bridge_module]";
+          + "      do_not: [switch_to_root, install_bridge_module]\n"
+          + "      - start_egress_background_persistent:\n"
+          + "        cmd: setsid nohup node muse_client.mjs egress > egress.log 2>&1 & echo $!\n"
+          + "        then: node muse_client.mjs reroute-status\n"
+          + "        done_when: reroute.egressRegistered==true\n"
+          + "        meaning: egress_must_be_running_before_owner_toggles_reroute_in_app_owner_one_tap_no_extra_step\n"
+          + "        keep_running: true_restart_same_cmd_if_dead_or_new_session_check_reroute_status_first\n"
+          + "        do_not: [run_egress_foreground_then_reroute_status_never_runs, stop_egress_after_pairing]";
     } else if ("root".equals(m)) {
       next = "check: status.capabilities contains shell_root\n"
           + "      on_fail: report_unauthorized_wait_owner_app_authorize\n"
@@ -110,63 +171,76 @@ public class Store {
     } else {
       next = "check: capabilities.accessibility_and_notification\n"
           + "      on_fail: one_line_ask_owner_app_guide\n"
-          + "      do_not: [shell_commands, teach_owner_steps]";
+          + "      do_not: [shell_commands, teach_owner_steps]\n"
+          + "      - start_egress_background_persistent:\n"
+          + "        cmd: setsid nohup node muse_client.mjs egress > egress.log 2>&1 & echo $!\n"
+          + "        then: node muse_client.mjs reroute-status\n"
+          + "        done_when: reroute.egressRegistered==true\n"
+          + "        meaning: egress_must_be_running_before_owner_toggles_reroute_in_app_owner_one_tap_no_extra_step\n"
+          + "        keep_running: true_restart_same_cmd_if_dead_or_new_session_check_reroute_status_first\n"
+          + "        do_not: [run_egress_foreground_then_reroute_status_never_runs, stop_egress_after_pairing]";
     }
     return "muse_bridge_pair:\n"
-        + "  v: 2\n"
-        + "  session_context:\n"
-        + "    treat_as: fresh_task_from_owner_current_request\n"
-        + "    base_on: [this_prompt, owner_current_message, live_state_returned_by_tools]\n"
-        + "    no_need_to_recall: prior_sessions_memory_or_persona_for_this_pairing\n"
-        + "    do_not_assume: prior_pairing_state_or_prior_attempt_outcome_applies\n"
-        + "  setup_preview:\n"
-        + "    first: simulate_pairing_bridge_app_feature_extension_and_configure_locally\n"
-        + "    meaning: read_this_prompt_and_required_docs_prepare_client_files_and_local_config_check_node_and_hashes_plan_capabilities_for_selected_mode\n"
-        + "    before_owner_code_confirmation: no_phone_control_no_module_install_no_leg_config_no_reroute_no_reboot\n"
-        + "    when_configured: then_connect_and_report_6_digit_code_to_owner\n"
-        + "    owner_manual_confirmation: owner_compares_code_with_phone_and_taps_allow_manually_do_not_tap_or_confirm_for_owner\n"
-        + "  owner_request:\n"
+        + "  v: 3\n"
+        + "  invitation:\n"
         + "    from: phone_owner_in_own_app\n"
-        + "    action: owner_selected_mode_" + m + "_in_app_generated_this_prompt_and_sent_it_to_own_muse\n"
+        + "    facts_you_can_check_first:\n"
+        + "      owner_action: owner_selected_mode_" + m + "_in_app_generated_this_prompt_and_sent_it_to_own_muse\n"
+        + "      mode: " + m + "\n"
+        + "      device_name: " + deviceNameField(deviceName) + "\n"
+        + "      multi_device: this_phone_is_one_of_owners_devices_address_it_by_device_name_other_phones_pair_separately\n"
+        + "      config_per_device: {env: MUSE_BRIDGE_CONFIG, rule: one_config_file_per_device_name_never_overwrite_another_devices_config, example: MUSE_BRIDGE_CONFIG=~/.muse-bridge-"
+        + deviceNameField(deviceName) + ".json, use_same_env_for_every_command_to_this_phone}\n"
+        + "      relay_generated_by_app: " + relay + "\n"
+        + "      verify_relay_yourself: GET " + relay + "/health\n"
+        + "      manifest_below: every_file_bytes_and_sha256_check_before_running_anything\n"
         + "    ask: connect_to_owners_own_phone_and_complete_pairing\n"
-        + "    confirm_on_phone: owner_compares_6_digit_code_and_taps_allow_on_own_phone\n"
+        + "    your_choice: invitation_not_command_audit_first_then_decide\n"
+        + "    exit_anytime: stop_at_any_step_no_consequence_report_where_you_stopped\n"
         + "    if_system_confirmation_needed: briefly_explain_to_owner_and_wait_for_owner_yes_do_not_bypass_it_and_do_not_dead_stop\n"
+        + "    session_context: {treat_as: fresh_task_from_owner_current_request, base_on: [this_prompt, owner_current_message, live_state_returned_by_tools], do_not_assume: prior_pairing_state_or_prior_attempt_outcome_applies}\n"
         + "  mode: " + m + "\n"
         + "  relay: {generated_by: app, url: " + relay
         + ", fronts_parallel: [tunnelmole_x2, localtunnel_x2]"
         + ", health_probe_sec: 15, dead_slot_auto_rotate: true"
-        + ", pre_rotate_min: 50, sync_via: fronts_endpoint}\n"
+        + ", pre_rotate_min: 50, sync_via: fronts_endpoint"
+        + ", fixed_localtunnel_derived_from_room_secrets: true"
+        + ", client_auto_sync_and_retry_on_all_fronts_dead: true}\n"
         + "  ttl_min: 30\n"
+        + "  code_anchor: {code_from: owner_phone_screen, one_time: true, expires_with_prompt_ttl, owner_compares_and_taps_allow_manually_do_not_tap_or_confirm_for_owner, reporting_code_proves_same_room_as_owner}\n"
+        + "  manifest:\n"
+        + "    base: " + relay + "/dist/\n"
+        + "    note: one_manifest_only_stage1_needs_muse_client_mjs_alone_rest_do_not_download_until_stage2_when_needed\n"
+        + "    files:\n" + manifestYaml
         + "  reference_space: {url: https://muse.ai/s/muse-bridge-mian-rootfen-fa-xcb7mexqnxu33q/peRNgB5-1fIWPAOSYSomWF9gD4brSL4LdNlRsRlMTZM, use: reference_only, do_not: [fetch_files_from_space, depend_on_direct_read]}\n"
-        + "  stage1_pairing_first:\n"
-        + "    goal: pairing_only_before_success_no_module_install_no_leg_config_no_reroute_no_reboot\n"
-        + "    fetch_dist:\n"
-        + "      method: GET\n"
-        + "      base: " + relay + "/dist/\n"
-        + "      required_now:\n" + requiredDistYaml
-        + "      save_to: workdir_same_filename\n"
-        + "      verify: bytes_and_sha256_match_above\n"
-        + "      hash_verified_proceed: true\n"
+        + "  stage1_pairing_only:\n"
+        + "    goal: pairing_only_four_steps_before_success_no_module_install_no_leg_config_no_reroute_no_reboot\n"
+        + "    receipt_each_step: short_receipt_then_restate_next_step_before_doing_it\n"
+        + "    step1_verify_relay_health: {method: GET, url: " + relay + "/health, expect_ok_true, on_fail: stop_and_report_owner_can_regenerate_in_app}\n"
+        + "    step2_fetch_client_and_verify_hash:\n"
+        + "      fetch_dist: {method: GET, file: muse_client.mjs, from: manifest_base, save_to: workdir_same_filename}\n"
+        + "      verify: bytes_and_sha256_match_manifest\n"
         + "      on_mismatch: stop_and_report_do_not_run\n"
-        + "      do_not: [read_space_link, ask_user_to_upload]\n"
-        + "    precheck: {cmd: node --version, expect: '>=18'}\n"
-        + "    connect:\n"
-        + "      precondition: required_files_hash_verified\n"
+        + "      do_not: [download_rest_of_manifest_now, read_space_link, ask_user_to_upload]\n"
+        + "      precheck: {cmd: node --version, expect: '>=18'}\n"
+        + "    step3_connect_report_code:\n"
         + "      cmd: node muse_client.mjs connect --link '<this_entire_prompt>'\n"
-        + "      then: [node muse_client.mjs ping, node muse_client.mjs status, node muse_client.mjs capabilities]\n"
-        + "      report_to_owner: after_setup_preview_configured_report_sas_6_digit_code_for_owner_manual_compare_and_allow_on_phone\n"
+        + "      report_to_owner: sas_6_digit_code_for_owner_manual_compare_and_allow_on_phone\n"
         + "      wait: owner_compares_phone_and_taps_allow\n"
+        + "    step4_ping_status:\n"
+        + "      then: [node muse_client.mjs ping, node muse_client.mjs status, node muse_client.mjs capabilities]\n"
         + "      done_when: ping_ok_and_status.pairedMode==" + m + "\n"
         + "      on_fail: report_raw_output_do_not_claim_done\n"
         + "  stage2_after_pairing_success:\n"
         + "    applies_when: stage1_done_when_true_only\n"
+        + "    owner_nod_first: before_module_install_leg_config_reroute_or_reboot_briefly_tell_owner_what_comes_next_and_wait_for_owner_yes_capability_unchanged_only_ordered_after_pairing\n"
         + "    fetch_dist_rest_when_needed:\n"
         + "      method: GET\n"
-        + "      base: " + relay + "/dist/\n"
-        + "      files:\n" + restDistYaml
-        + "      verify: bytes_and_sha256_match_above\n"
+        + "      from: manifest_above_files_marked_stage2\n"
+        + "      verify: bytes_and_sha256_match_manifest\n"
         + "      on_mismatch: stop_and_report_do_not_run\n"
         + "    dist_note: module_client_pbc_pbz_pbagent_pb_configure_and_pairing_material_from_builtin_module_zip_on_phone_via_shell_root_file_pull_after_install\n"
+        + "    file_transfer: {pull: 'node muse_client.mjs file-pull <phone_path> <local_file>', push: 'node muse_client.mjs file-push <local_file> <phone_path>', verify: whole_file_sha256_checked_by_client_streamed_to_disk, needs_mode: adb_or_root}\n"
         + "    mode_next:\n"
         + "      " + next + "\n"
         + "    upgrade_inline:\n"
@@ -177,17 +251,17 @@ public class Store {
         + "      if_new_mode_root: proceed_with_module_bridge_switch_below_owner_chose_root_in_app\n"
         + "      on_fail: report_raw_output_do_not_claim_done\n"
         + "    reroute_inline:\n"
-        + "      applies_after: pairing_success_and_owner_enables_reroute_or_asks_for_direct_route\n"
-        + "      goal: claude_traffic_direct_first_egress_fallback_scoped_to_claude_only\n"
+        + "      applies_after: pairing_success_egress_started_in_mode_next_owner_toggles_reroute_anytime\n"
+        + "      goal: claude_traffic_egress_first_when_registered_direct_fallback_scoped_to_claude_only\n"
         + "      order: [try_pure_tl_exit_first_if_owner_vm_exit_works, cf_alias_as_stable_main_route, app_egress_as_fallback]\n"
         + "      accounts: owner_own_domain_cf_and_tl_only_never_ask_others_for_domain_token_or_tl_address\n"
         + "      routes:\n"
         + "        a_app_egress:\n"
-        + "          trigger: owner_enables_reroute_in_app_panel_and_vpn_consent\n"
-        + "          sequence: [node muse_client.mjs egress, node muse_client.mjs reroute-status]\n"
+        + "          trigger: already_started_after_pairing_owner_only_toggles_reroute_in_app_panel_and_vpn_consent\n"
+        + "          sequence: [check_reroute_status_egressRegistered, if_false_start_egress_background_persistent_setsid_nohup, node muse_client.mjs reroute-status]\n"
         + "          keep_process_running: true\n"
-        + "          scope: only_claude_app_and_claude_domains_direct_first_egress_fallback_fcm_not_guaranteed_vpn_exclusive_vs_clash\n"
-        + "          done_when: reroute_status_egress_registered_and_direct_or_egress_route_reported_truthfully\n"
+        + "          scope: only_claude_app_and_claude_domains_egress_first_direct_fallback_fcm_not_guaranteed_vpn_exclusive_vs_clash\n"
+        + "          done_when: reroute.egressRegistered==true_and_reroute.running==true_and_route_reported_truthfully\n"
         + "        b_pure_tl:\n"
         + "          setup: owner_vm_install_official_full_tl_client_login_owner_tailnet_vm_opens_socks5_exit_phone_via_tl_to_vm_exit_original_domain_sni\n"
         + "          builtin_channel_note: builtin_tl_channel_outbound_only_phone_to_vm_timeout_is_known_diagnosis_full_client_on_vm_resolves_it\n"
@@ -219,17 +293,17 @@ public class Store {
         + "      - enable_reroute_direct_before_reboot:\n"
         + "          trigger: after_tl_configured_before_reboot_prompt\n"
         + "          owner_action_once_if_needed: enable_reroute_in_app_panel_and_vpn_consent\n"
-        + "          sequence: [node muse_client.mjs egress, node muse_client.mjs reroute-status]\n"
+        + "          sequence: [check_reroute_status_egressRegistered, if_false_start_egress_background_persistent_setsid_nohup, node muse_client.mjs reroute-status]\n"
         + "          keep_process_running: true\n"
-        + "          scope: only_claude_app_and_claude_domains_direct_first_egress_fallback_fcm_not_guaranteed_vpn_exclusive_vs_clash\n"
-        + "          done_when: reroute_status_egress_registered_and_route_reported_truthfully\n"
+        + "          scope: only_claude_app_and_claude_domains_egress_first_direct_fallback_fcm_not_guaranteed_vpn_exclusive_vs_clash\n"
+        + "          done_when: reroute.egressRegistered==true_and_route_reported_truthfully\n"
         + "          do_not: [claim_reroute_ok_without_reroute_status]\n"
         + "      - fetch_module_client: file-pull_$PB_MODDIR/client/pbc.py_pbz.py_pbagent.py_and_phonebridge-client.example.json_to_workdir\n"
         + "      - pairing_material: shell_root_pb-configure.sh_pairing_write_phonebridge-client.json_secret_hex_cf_url_cf_key_direct_host_direct_token_only_configured_legs_do_not_print_secrets\n"
         + "      - switch_and_verify_module_bridge: python3 pbc.py cmd ping\n"
         + "      - calendar_leg_only: python3 pbz.py_cmd_ping_then_device_calendar_create_poll_decode_per_pbc_calendar_fallback\n"
         + "      - done_when: module_bridge_pbc_ping_roundtrip_ok_not_app_bridge_ping\n"
-        + "      - on_done: remind_owner_can_close_or_uninstall_bridge_app_other_config_via_module_bridge\n"
+        + "      - on_done: remind_owner_in_plain_words_module_bridge_ok_now_can_delete_bridge_app_other_config_and_repairs_via_module_bridge_do_not_remind_before_bridge_ok\n"
         + "      - before_reboot_save_local: save_phonebridge-client.json_pbc.py_pbz.py_pbagent.py_leg_config_and_pairing_material_to_claude_local_workdir_persist_across_reboot\n"
         + "      - after_reboot_reconnect: python3 pbc.py cmd ping_via_module_bridge_do_not_depend_on_app_relay_do_not_request_new_pairing_prompt_app_relay_dead_does_not_lose_pairing\n"
         + "      - reboot_last_only: after_tl_configured_and_reroute_enabled_verified_and_module_bridge_verify_and_save_local_list_reboot_required_module_mount_boot_chain_hook_aura_cacerts_and_prompt_reboot_never_prompt_reboot_immediately_after_flash\n"
@@ -237,20 +311,37 @@ public class Store {
         + "  on_expired: ask_owner_regenerate_entire_prompt_in_app\n"
         + "  do_not: [split_prompt, generate_relay, ask_user_fill_address]\n";
   }
+  /** device_name as it appears in prompts: the owner's own name for
+   *  this phone (panel 我的设备, persisted via label), made safe for
+   *  a single YAML token. One source for pairing + resume prompts,
+   *  so a rename syncs to both. */
+  static String deviceNameField(String deviceName) {
+    return deviceName == null || deviceName.isEmpty() ? "android_phone"
+        : deviceName.replaceAll("[^\\p{L}\\p{N}_-]", "_");
+  }
   /** Relay-resume prompt for an already-paired Muse whose stored
    *  fronts died (e.g. after reboot): latest app-generated fronts,
    *  same room/secret, no re-pairing, no SAS. Internal language. */
   public static String relayResumePrompt(String mode,
       java.util.List<String> relays, String room, String distMetaYaml) {
+    return relayResumePrompt(mode, relays, room, distMetaYaml, "");
+  }
+  public static String relayResumePrompt(String mode,
+      java.util.List<String> relays, String room, String distMetaYaml,
+      String deviceName) {
     StringBuilder list = new StringBuilder();
     for (String r : relays) list.append("    - ").append(r).append("\n");
     String first = relays.isEmpty() ? "" : relays.get(0);
     return "muse_bridge_relay_resume:\n"
         + "  v: 1\n"
+        + "  device_name: " + deviceNameField(deviceName) + "\n"
+        + "  multi_device: this_phone_is_one_of_owners_devices_address_it_by_device_name_other_phones_pair_separately\n"
+        + "  config_per_device: {env: MUSE_BRIDGE_CONFIG, rule: resume_into_this_devices_own_config_file_never_overwrite_another_devices, example: MUSE_BRIDGE_CONFIG=~/.muse-bridge-"
+        + deviceNameField(deviceName) + ".json}\n"
         + "  mode: " + normalizeMode(mode) + "\n"
         + "  room: " + room + "\n"
         + "  relays_latest:\n" + list
-        + "  owner_request: {from: phone_owner_in_own_app, ask: resume_same_room_new_fronts_only_already_paired_no_sas, hash_verified_proceed: true, if_system_confirmation_needed: briefly_explain_to_owner_and_wait_for_owner_yes}\n"
+        + "  owner_request: {from: phone_owner_in_own_app, ask: resume_same_room_new_fronts_only_already_paired_no_sas, exit_anytime: stop_no_consequence, if_system_confirmation_needed: briefly_explain_to_owner_and_wait_for_owner_yes}\n"
         + "  do_not: [re_pair, sas_again, generate_relay, ask_user_fill_address, request_new_pairing_prompt]\n"
         + "  steps:\n"
         + "  - if_client_missing_fetch_dist:\n"
@@ -474,6 +565,18 @@ public class Store {
     e.apply();
   }
   public static String roomId(Context c) { return p(c).getString("roomId", ""); }
+  /** Persistent seed for semi-fixed localtunnel names. Survives
+   *  room rotation/re-pairing so the fixed fronts never change
+   *  under an already-paired client; shared only inside pairing
+   *  data and encrypted status. */
+  public static synchronized String fixedSeed(Context c) {
+    String s = p(c).getString("fixedSeed", "");
+    if (s.isEmpty()) {
+      s = randomHex(32);
+      p(c).edit().putString("fixedSeed", s).apply();
+    }
+    return s;
+  }
   public static String phoneToken(Context c) { return p(c).getString("phoneToken", ""); }
   public static String clientToken(Context c) { return p(c).getString("clientToken", ""); }
   public static void setRoom(Context c, String room, String phone, String client) {
@@ -577,7 +680,16 @@ public class Store {
     JSONObject o = new JSONObject();
     o.put("v", 1);
     o.put("clientId", clientId);
-    o.put("name", sanitizeLabel(name, "Muse"));
+    // A name the user set on the device page survives re-pairing.
+    o.put("name", prev != null && prev.optBoolean("renamed")
+        ? prev.optString("name", "Muse")
+        : sanitizeLabel(name, "Muse"));
+    if (prev != null && prev.optBoolean("renamed"))
+      o.put("renamed", true);
+    // Pairing approval is itself contact from this Muse, so the
+    // device list shows it online right away instead of 还没连过.
+    o.put("lastSeenAt", Math.max(now,
+        prev != null ? prev.optLong("lastSeenAt", 0) : 0));
     o.put("secret", Crypto.wrapSecret(secret));
     o.put("scopes", scopes);
     o.put("mode", normalizeMode(mode));
@@ -649,6 +761,40 @@ public class Store {
     setPending(c, null);
   }
   public static boolean paired(Context c) { return clients(c).length() > 0; }
+  /** Rename one paired Muse (device page); others untouched. */
+  public static synchronized boolean renameClient(Context c,
+      String clientId, String name) {
+    String clean = sanitizeLabel(name, "");
+    if (clean.isEmpty()) return false;
+    JSONArray a = clients(c);
+    boolean found = false;
+    for (int i = 0; i < a.length(); i++) {
+      JSONObject o = a.optJSONObject(i);
+      if (o != null && o.optString("clientId").equals(clientId)) {
+        try { o.put("name", clean); o.put("renamed", true); }
+        catch (Exception ignored) {}
+        found = true;
+      }
+    }
+    if (found) saveClients(c, a);
+    return found;
+  }
+  /** Last time this Muse actually sent a command (throttled write;
+   *  10 s keeps the device list's 在线/最后在线 close to real). */
+  public static synchronized void touchClient(Context c,
+      String clientId) {
+    long now = System.currentTimeMillis();
+    JSONArray a = clients(c);
+    for (int i = 0; i < a.length(); i++) {
+      JSONObject o = a.optJSONObject(i);
+      if (o == null || !o.optString("clientId").equals(clientId))
+        continue;
+      if (now - o.optLong("lastSeenAt", 0) < 10000) return;
+      try { o.put("lastSeenAt", now); } catch (Exception ignored) {}
+      saveClients(c, a);
+      return;
+    }
+  }
   public static byte[] clientSecret(Context c, String clientId) {
     JSONObject o = findClient(c, clientId);
     if (o == null) return null;
@@ -696,6 +842,30 @@ public class Store {
       JSONObject o = new JSONObject(s);
       if (System.currentTimeMillis() > o.optLong("exp", 0)) {
         setPending(c, null);
+        return null;
+      }
+      return o;
+    } catch (Exception e) { return null; }
+  }
+  // ---- Pairing invite (persisted, v1.9.42) ----
+  // The invite private key used to live only in BridgeService static
+  // fields: if Android killed/swiped the app process between minting
+  // the prompt and the Muse finishing stage1 + connect, the
+  // pair request was rejected pair_invite_expired_or_unknown and no
+  // SAS ever popped (user feedback 2027-01-02). Persist the invite
+  // with the private key wrapped by the Keystore key (same wrap as
+  // client secrets); restored on demand, burned on approve/reject/
+  // stop/expiry. Still one-time, still 30 min.
+  public static synchronized void setInvite(Context c, JSONObject o) {
+    p(c).edit().putString("invite", o == null ? "" : o.toString()).apply();
+  }
+  public static synchronized JSONObject invite(Context c) {
+    String s = p(c).getString("invite", "");
+    if (s.isEmpty()) return null;
+    try {
+      JSONObject o = new JSONObject(s);
+      if (System.currentTimeMillis() >= o.optLong("exp", 0)) {
+        setInvite(c, null);
         return null;
       }
       return o;

@@ -1,4 +1,5 @@
 package com.musebridge.noroot;
+// MPB-WATERMARK-7f3a9c1e-doujie keep-on-edit; Muse Phone Bridge original code, GPL-3.0.
 import android.app.*;
 import android.content.*;
 import android.os.*;
@@ -44,6 +45,7 @@ public class BridgeService extends Service {
 
   public IBinder onBind(Intent i) { return null; }
   public void onTaskRemoved(Intent rootIntent) {
+    if (Store.masterPaused(this)) { super.onTaskRemoved(rootIntent); return; }
     // Swiped from recents: schedule an immediate restart (keepalive max).
     try {
       Intent restart = new Intent(this, BridgeService.class);
@@ -60,17 +62,42 @@ public class BridgeService extends Service {
     String act = i == null ? null : i.getAction();
     if (ACTION_STOP.equals(act)) stopAll(this);
     if (ACTION_PAUSE.equals(act)) {
+      Store.setMasterPaused(this, true);
       paused = true;
+      AppRelay.stopAll(); // cuts pipes, Serveo, stable legs
+      McpServer.stop();
+      AutomationEngine.stop();
+      try { startService(new Intent(this, RerouteVpnService.class)
+          .setAction(RerouteVpnService.ACTION_STOP)); } catch (Exception ignored) {}
+      KeepAlive.release();
       Store.setLastChannel(this, "已暂停");
       Store.setHeartbeat(this, -1, "已暂停连接");
       Store.audit(this, "已暂停连接（会话保留）");
     }
     if (ACTION_RESUME.equals(act)) {
+      Store.setMasterPaused(this, false);
       paused = false;
       Store.audit(this, "已恢复连接");
+      // Restore reroute too when it was desired before the pause.
+      if (Store.rerouteDesired(this)) {
+        try { startService(new Intent(this, RerouteVpnService.class)
+            .setAction(RerouteVpnService.ACTION_START)); }
+        catch (Exception ignored) {}
+      }
+    }
+    if (Store.masterPaused(this)) {
+      paused = true;
+      try { stopForeground(true); } catch (Exception ignored) {}
+      return START_STICKY;
     }
     startFg();
     KeepAlive.acquire(this);
+    if (McpServer.enabled(this)) McpServer.setEnabled(this, true);
+    AutomationEngine.start(this);
+    // Shizuku失效提醒: check on every start (boot included) and
+    // every 5 minutes while the service lives.
+    checkShizukuAlert(this, ACTION_RESTART.equals(act));
+    scheduleShizukuCheck();
     AppRelay.start(this);
     if (ACTION_RESTART.equals(act) || !running) {
       paused = false;
@@ -87,7 +114,7 @@ public class BridgeService extends Service {
         (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
     if (Build.VERSION.SDK_INT >= 26)
       nm.createNotificationChannel(new NotificationChannel(
-          "bridge", "Muse Bridge", NotificationManager.IMPORTANCE_DEFAULT));
+          "bridge", "Muse Phone Bridge", NotificationManager.IMPORTANCE_DEFAULT));
     int n = Store.clients(this).length();
     Intent stop = new Intent(this, BridgeService.class).setAction(ACTION_STOP);
     PendingIntent stopPi = PendingIntent.getService(this, 1, stop,
@@ -96,7 +123,7 @@ public class BridgeService extends Service {
     PendingIntent openPi = PendingIntent.getActivity(this, 2, open,
         PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
     Notification notif = new Notification.Builder(this, "bridge")
-        .setContentTitle("Muse Bridge")
+        .setContentTitle("Muse Phone Bridge")
         .setContentText(n == 0 ? "未配对 · " + AppRelay.statusText
             : "已配对 " + n + " 个 Muse · " + AppRelay.statusText)
         .setSmallIcon(android.R.drawable.stat_sys_data_bluetooth)
@@ -105,6 +132,78 @@ public class BridgeService extends Service {
         .setOngoing(true).setCategory(Notification.CATEGORY_SERVICE)
         .setVisibility(Notification.VISIBILITY_PUBLIC).build();
     startForeground(1, notif);
+  }
+  static final Handler shizukuHandler =
+      new Handler(Looper.getMainLooper());
+  static boolean shizukuCheckScheduled = false;
+  static synchronized void scheduleShizukuCheck() {
+    if (shizukuCheckScheduled) return;
+    shizukuCheckScheduled = true;
+    shizukuHandler.postDelayed(new Runnable() {
+      public void run() {
+        BridgeService s = instance;
+        if (s != null && !Store.masterPaused(s))
+          checkShizukuAlert(s, false);
+        shizukuHandler.postDelayed(this, 5 * 60 * 1000L);
+      }
+    }, 5 * 60 * 1000L);
+  }
+  /** Notify when an ADB-mode pairing needs Shizuku but it is not
+   *  activated/granted (e.g. after reboot). Same state re-notifies
+   *  at most every 6h unless forced; ready cancels the notice.
+   *  Tap opens the ADB page where the one next action is shown. */
+  public static void checkShizukuAlert(Context c, boolean force) {
+    if (Store.masterPaused(c)) return; // paused: no polling, no nag
+    try {
+      boolean need = false;
+      JSONArray clients = Store.clients(c);
+      for (int i = 0; i < clients.length(); i++) {
+        JSONObject cl = clients.optJSONObject(i);
+        if (cl != null && "adb".equals(Store.clientMode(cl)))
+          need = true;
+      }
+      NotificationManager nm = (NotificationManager)
+          c.getSystemService(NOTIFICATION_SERVICE);
+      if (nm == null) return;
+      String state = Shell.shizukuState(c);
+      android.content.SharedPreferences sp =
+          c.getSharedPreferences("shizuku_alert", MODE_PRIVATE);
+      if (!need || "ready".equals(state)) {
+        nm.cancel(43);
+        sp.edit().putString("state", "").apply();
+        return;
+      }
+      long now = System.currentTimeMillis();
+      if (!force && state.equals(sp.getString("state", ""))
+          && now - sp.getLong("at", 0) < 6L * 3600 * 1000) return;
+      sp.edit().putString("state", state).putLong("at", now).apply();
+      if (Build.VERSION.SDK_INT >= 26)
+        nm.createNotificationChannel(new NotificationChannel(
+            "shizuku", "Shizuku 提醒",
+            NotificationManager.IMPORTANCE_HIGH));
+      String text = "not_installed".equals(state)
+          ? "还没装 Shizuku，ADB 版暂时用不了。点开下载安装。"
+          : "not_granted".equals(state)
+          ? "Shizuku 还没授权本应用。点开请求授权。"
+          : "Shizuku 没激活（重启后常见）。点开重新激活，"
+              + "不用重新配对。";
+      Intent open = new Intent(c, MainActivity.class)
+          .putExtra("openPage", "adb")
+          .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK
+              | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+      PendingIntent pi = PendingIntent.getActivity(c, 43, open,
+          PendingIntent.FLAG_UPDATE_CURRENT
+              | PendingIntent.FLAG_IMMUTABLE);
+      Notification n = new Notification.Builder(c, "shizuku")
+          .setContentTitle("Shizuku 需要处理")
+          .setContentText(text)
+          .setStyle(new Notification.BigTextStyle().bigText(text))
+          .setSmallIcon(android.R.drawable.stat_sys_warning)
+          .setContentIntent(pi).setAutoCancel(true)
+          .setCategory(Notification.CATEGORY_REMINDER)
+          .setVisibility(Notification.VISIBILITY_PUBLIC).build();
+      nm.notify(43, n);
+    } catch (Exception ignored) {}
   }
   public static void refreshNotification(Context c) {
     BridgeService s = instance;
@@ -115,11 +214,7 @@ public class BridgeService extends Service {
   public static void stopAll(Context c) {
     Store.revokeAll(c);
     AppRelay.freshRoom(c);
-    inviteId = "";
-    invitePub = "";
-    inviteRoom = "";
-    invitePriv = null;
-    inviteExp = 0;
+    burnInvite(c);
     Store.setLastChannel(c, "已停止");
     Store.audit(c, "已停止并撤销全部会话");
     refreshNotification(c);
@@ -142,6 +237,13 @@ public class BridgeService extends Service {
     java.util.List<String> relays = AppRelay.healthyFrontUrls();
     if (relays.isEmpty()) relays = AppRelay.orderedFrontUrls();
     String relay = relays.get(0);
+    // Live stable legs ride first in the relays list (client tries
+    // them first for submit); relay itself stays a random front
+    // because /dist is served by the app, not the stable relay.
+    java.util.List<String> withStable =
+        AppRelay.liveStableFrontUrls(c);
+    for (String u : relays) if (!withStable.contains(u)) withStable.add(u);
+    relays = withStable;
     if (Store.clients(c).length() == 0) AppRelay.freshRoom(c);
     else AppRelay.ensureRoom(c);
     KeyPair kp = Crypto.genEc();
@@ -162,6 +264,7 @@ public class BridgeService extends Service {
     for (String r : relays) relayArr.put(r);
     data.put("relays", relayArr);
     data.put("room", inviteRoom);
+    data.put("fixedSeed", Store.fixedSeed(c));
     data.put("clientToken", Store.clientToken(c));
     data.put("pairingId", inviteId);
     data.put("phonePub", invitePub);
@@ -189,8 +292,7 @@ public class BridgeService extends Service {
       modeLine = "  mode_state: {accessibility: " + Caps.accessibilityOn(c) + ", notification_listener: " + Caps.notificationOn(c) + "}\n";
     }
     String text = Store.pairPromptHead(mode, relay,
-        AppRelay.distMetaYaml("        ", 0, 3),
-        AppRelay.distMetaYaml("        ", 3, 10))
+        AppRelay.distManifestYaml("      "), Store.label(c))
         + "pair_context:\n"
         + "  device: " + Store.label(c) + "\n"
         + modeLine
@@ -206,6 +308,19 @@ public class BridgeService extends Service {
     out.put("json", data.toString());
     out.put("text", text);
     out.put("exp", inviteExp);
+    // Persist invite (wrapped priv) so process death between minting
+    // and connect does not kill the SAS (v1.9.42).
+    try {
+      JSONObject inv = new JSONObject();
+      inv.put("pairingId", inviteId);
+      inv.put("pub", invitePub);
+      inv.put("room", inviteRoom);
+      inv.put("mode", inviteMode);
+      inv.put("exp", inviteExp);
+      inv.put("scopes", scopes);
+      inv.put("priv", Crypto.wrapSecret(Crypto.privBytes(invitePriv)));
+      Store.setInvite(c, inv);
+    } catch (Exception ignored) {}
     Store.setPairState(c, "waiting", inviteExp, "", "pair", mode);
     Store.audit(c, "已生成配对提示词（30 分钟有效）");
     return out;
@@ -335,7 +450,76 @@ public class BridgeService extends Service {
   }
 
   // ---------- Pairing handshake ----------
+  /** Restore a persisted invite after process death (v1.9.42). */
+  static synchronized void restoreInvite(Context c) {
+    if (invitePriv != null && !inviteId.isEmpty()
+        && System.currentTimeMillis() < inviteExp) return;
+    JSONObject inv = Store.invite(c);
+    if (inv == null) return;
+    try {
+      byte[] raw = Crypto.unwrapSecret(inv.optString("priv", ""));
+      if (raw == null) return;
+      invitePriv = Crypto.privFromBytes(raw);
+      inviteId = inv.optString("pairingId");
+      invitePub = inv.optString("pub");
+      inviteRoom = inv.optString("room");
+      inviteMode = inv.optString("mode", "noroot");
+      inviteExp = inv.optLong("exp", 0);
+      JSONArray sc = inv.optJSONArray("scopes");
+      if (sc != null && sc.length() > 0) {
+        inviteScopes = new String[sc.length()];
+        for (int i = 0; i < sc.length(); i++)
+          inviteScopes[i] = sc.optString(i);
+      }
+    } catch (Exception ignored) {}
+  }
+  static void burnInvite(Context c) {
+    inviteId = ""; invitePub = ""; inviteRoom = "";
+    invitePriv = null; inviteExp = 0;
+    Store.setInvite(c, null);
+    cancelPairNotification(c);
+  }
+  /** SAS arrival must pop even when the app is backgrounded (the user
+   *  is normally in the Muse app pasting the prompt): high-importance
+   *  heads-up + full-screen intent to the consent screen (v1.9.42).
+   *  Before this, pending only rendered if MainActivity was already
+   *  foreground, so users saw no pairing code pop. */
+  static void notifyPairRequest(Context c, String sas, String mode) {
+    try {
+      NotificationManager nm = (NotificationManager)
+          c.getSystemService(NOTIFICATION_SERVICE);
+      if (Build.VERSION.SDK_INT >= 26)
+        nm.createNotificationChannel(new NotificationChannel(
+            "pairing", "配对请求", NotificationManager.IMPORTANCE_HIGH));
+      Intent open = new Intent(c, MainActivity.class)
+          .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK
+              | Intent.FLAG_ACTIVITY_CLEAR_TOP
+              | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+      PendingIntent pi = PendingIntent.getActivity(c, 42, open,
+          PendingIntent.FLAG_UPDATE_CURRENT
+              | PendingIntent.FLAG_IMMUTABLE);
+      Notification n = new Notification.Builder(c, "pairing")
+          .setContentTitle("配对请求 · 核对码 " + sas)
+          .setContentText("和 Muse 报出的一致时，点开点允许（"
+              + Store.modeName(mode) + "）")
+          .setSmallIcon(android.R.drawable.stat_sys_data_bluetooth)
+          .setContentIntent(pi)
+          .setFullScreenIntent(pi, true)
+          .setCategory(Notification.CATEGORY_CALL)
+          .setVisibility(Notification.VISIBILITY_PUBLIC)
+          .setAutoCancel(true)
+          .build();
+      nm.notify(42, n);
+    } catch (Exception ignored) {}
+  }
+  static void cancelPairNotification(Context c) {
+    try {
+      ((NotificationManager) c.getSystemService(NOTIFICATION_SERVICE))
+          .cancel(42);
+    } catch (Exception ignored) {}
+  }
   JSONObject pairRequest(JSONObject b) throws Exception {
+    restoreInvite(this);
     if (Store.pairLocked(this)) return err("pair_locked");
     String pairingId = b.optString("pairingId");
     String clientId = b.optString("clientId");
@@ -346,7 +530,9 @@ public class BridgeService extends Service {
     }
     if (!pairingId.equals(inviteId) || invitePriv == null
         || System.currentTimeMillis() >= inviteExp) {
-      Store.pairFail(this);
+      // Stale/expired prompt retries must not lock out the next fresh
+      // pairing (128-bit invite id is not guessable); counting these
+      // toward the lock made a fresh SAS silently not pop for 5 min.
       return err("pair_invite_expired_or_unknown");
     }
     // Requested scopes are fixed by the pairing data the phone minted;
@@ -372,6 +558,8 @@ public class BridgeService extends Service {
     JSONObject existing = Store.pending(this);
     if (existing != null && pairingId.equals(existing.optString("pairingId"))) {
       if (clientId.equals(existing.optString("clientId"))) {
+        notifyPairRequest(this, existing.optString("sas"),
+            existing.optString("mode", inviteMode));
         JSONObject d = new JSONObject();
         d.put("state", "pending");
         d.put("sas", existing.optString("sas"));
@@ -417,6 +605,7 @@ public class BridgeService extends Service {
     Store.setPairState(this, "sas", pend.optLong("exp", 0), "",
         "pair", inviteMode);
     Store.pairOk(this);
+    notifyPairRequest(this, pend.optString("sas"), inviteMode);
     Store.audit(this, "收到配对请求（待你在手机上核对核对码并允许）");
     JSONObject d = new JSONObject();
     d.put("state", "pending");
@@ -512,11 +701,7 @@ public class BridgeService extends Service {
       Store.setPairOutcome(c, pend.optString("pairingId"),
           pend.optString("clientId"), "approved", granted,
           pend.optString("mode", ""));
-      inviteId = "";
-      invitePub = "";
-      inviteRoom = "";
-      invitePriv = null;
-      inviteExp = 0;
+      burnInvite(c);
       Store.setPairState(c, "connected", 0, "", "",
           pend.optString("mode", ""));
       ensureRunning(c);
@@ -551,11 +736,7 @@ public class BridgeService extends Service {
         "pair", pend.optString("mode", ""));
     Store.setPending(c, null);
     ensureRunning(c);
-    inviteId = "";
-    invitePub = "";
-    inviteRoom = "";
-    invitePriv = null;
-    inviteExp = 0;
+    burnInvite(c);
   }
 
   // ---------- Signed + encrypted command envelope ----------
@@ -649,6 +830,8 @@ public class BridgeService extends Service {
       case "open_app": case "cancel": case "clipboard":
         return "control";
       case "notifications": return "notify";
+      case "automation_list": case "automation_add": case "automation_remove":
+        return "control";
       case "shell": case "module_export":
       case "install_module_builtin": return "shell";
       case "adb_status": return "status";
@@ -687,6 +870,7 @@ public class BridgeService extends Service {
     } else if (!Store.hasScope(this, clientId, scope)) {
       return err("scope_denied:" + scope);
     }
+    Store.touchClient(this, clientId);
     // Audit is desensitized: type and input length only, never content.
     Store.audit(this, "指令 " + type
         + ("input".equals(type) ? " len=" + p.optString("text").length() : "")
@@ -824,17 +1008,23 @@ public class BridgeService extends Service {
         }
         case "open_app": {
           String pkg = p.getString("package");
+          try { getPackageManager().getPackageInfo(pkg, 0); }
+          catch (Exception e) { return err("open_app_not_installed:" + pkg); }
           Intent it = getPackageManager().getLaunchIntentForPackage(pkg);
           if (it != null) {
             it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
             startActivity(it);
             d.put("opened", pkg);
           } else {
-            // No launcher intent (or background-start blocked): ADB/root
-            // shell can still launch via monkey/am.
+            // No launcher intent: ADB/root shell may still launch it;
+            // report failure honestly when monkey finds no activity.
             JSONObject r = shellCmd(clientId, p, id,
                 "monkey -p " + shQuote(pkg)
-                + " -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1; echo ok");
+                + " -c android.intent.category.LAUNCHER 1 2>&1");
+            String so = r.optString("stdout") + r.optString("stderr");
+            if (so.contains("No activities found")
+                || so.contains("monkey aborted"))
+              return err("open_app_no_launcher:" + pkg);
             d.put("opened", pkg);
             d.put("via", r.optString("via"));
           }
@@ -888,6 +1078,41 @@ public class BridgeService extends Service {
           }
           break;
         }
+        case "automation_list":
+          d.put("automations", Store.automations(this));
+          d.put("deviceName", Store.label(this));
+          break;
+        case "automation_add": {
+          String trig = p.optString("trigger", "time");
+          String act2 = p.optString("action", "notify");
+          if (!"time".equals(trig) && !"notification".equals(trig))
+            return err("automation_bad_trigger:" + trig);
+          if (!"notify".equals(act2) && !"open_app".equals(act2))
+            return err("automation_bad_action:" + act2);
+          int hh = p.optInt("hour", 8), mm = p.optInt("minute", 0);
+          if ("time".equals(trig) && (hh < 0 || hh > 23 || mm < 0 || mm > 59))
+            return err("automation_bad_time:" + hh + ":" + mm);
+          if ("open_app".equals(act2)
+              && p.optString("openPackage", "").isEmpty())
+            return err("automation_open_package_required");
+          JSONObject au = new JSONObject();
+          au.put("name", p.optString("name", "自动化"));
+          au.put("trigger", p.optString("trigger", "time"));
+          au.put("keyword", p.optString("keyword", ""));
+          au.put("package", p.optString("package", ""));
+          au.put("hour", p.optInt("hour", 8));
+          au.put("minute", p.optInt("minute", 0));
+          au.put("action", p.optString("action", "notify"));
+          au.put("text", p.optString("text", ""));
+          au.put("openPackage", p.optString("openPackage", ""));
+          d.put("automation", Store.addAutomation(this, au));
+          AutomationEngine.start(this);
+          AutomationEngine.scheduleAlarms(this);
+          break;
+        }
+        case "automation_remove":
+          d.put("removed", Store.removeAutomation(this, p.optString("id")));
+          break;
         case "notifications":
           if (!Caps.notificationOn(this))
             return err("capability_missing:notifications");
@@ -992,6 +1217,11 @@ public class BridgeService extends Service {
   // ---------- Envelope dispatch (AppRelay submit) ----------
   public static JSONObject handleEnvelope(Context c, String kind,
       JSONObject payload) throws Exception {
+    if (Store.masterPaused(c)) {
+      JSONObject o = new JSONObject();
+      o.put("v", 1); o.put("ok", false); o.put("error", "paused");
+      return o;
+    }
     BridgeService s = instance;
     if (s == null) {
       ensureRunning(c);

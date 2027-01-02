@@ -1,5 +1,6 @@
 #!/usr/bin/env node
-// Muse Bridge client (noroot / adb / root editions) — protocol v1,
+// MPB-WATERMARK-7f3a9c1e-doujie keep-on-edit; Muse Phone Bridge original code, GPL-3.0.
+// Muse Phone Bridge client (noroot / adb / root editions) — protocol v1,
 // single file, zero dependencies.
 // Requires Node >= 18 (built-ins only; no npm install, no dynamic code
 // execution, no subprocesses). Auditable on purpose: a Muse that has
@@ -24,7 +25,7 @@
 // guaranteed; VPN slot exclusive (clash either/or).
 // 升档 (separate from pairing): user chooses root vs ADB on the paired-device page in the App; afterwards run
 // `upgrade-sync` (or any status) to mirror mode/scopes and ack.
-// root module: built-in phonebridge 1.2.100-clean zip in App assets,
+// root module: built-in phonebridge 1.2.105-clean zip in App assets,
 // install-module-builtin direct, hot-load + pb-configure three legs,
 // reboot list for the rest, bridge-up before reminding uninstall.
 //
@@ -48,13 +49,13 @@ import {
   createCipheriv, createDecipheriv, createECDH, createHash, createHmac,
   hkdfSync, randomBytes, timingSafeEqual,
 } from 'node:crypto';
-import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
+import { chmodSync, createWriteStream, existsSync, mkdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { connect as netConnect } from 'node:net';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
-export const VERSION = '1.9.40';
+export const VERSION = '1.9.50';
 export const modeRank = (m) => (m === 'root' ? 2 : m === 'adb' ? 1 : 0);
 export const isModeUpgrade = (from, to) => modeRank(to) > modeRank(from);
 
@@ -63,7 +64,7 @@ export const isModeUpgrade = (from, to) => modeRank(to) > modeRank(from);
 // Muse app in its TUN; inside it, only these domains may use the VM
 // egress (room-channel TCP mux below). Everything else the Muse app
 // talks to goes direct from the phone. FCM is not captured/guaranteed.
-export const REROUTE_DOMAINS = ['muse.ai', 'meta.ai', 'graph.facebook.com'];
+export const REROUTE_DOMAINS = ['muse.ai', 'meta.ai', 'facebook.com', 'fbcdn.net', 'meta.com'];
 export function isRerouteHost(host) {
   const h = String(host || '').toLowerCase().replace(/\.$/, '');
   if (!h || h.length > 253 || !/^[a-z0-9.-]+$/.test(h)) return false;
@@ -172,11 +173,14 @@ export function applyUpgradeSync(cfg, phoneStatus) {
   if (!cfg || modeRank(to) < modeRank(from)) {
     return { cfg, changed: false, from, to: from };
   }
+  const seed = typeof phoneStatus?.fixedSeed === 'string'
+    && phoneStatus.fixedSeed ? phoneStatus.fixedSeed : cfg.fixedSeed;
   const changed = to !== from
+    || seed !== cfg.fixedSeed
     || JSON.stringify(scopes) !== JSON.stringify(cfg.scopes || []);
   return {
     cfg: changed ? {
-      ...cfg, mode: to, edition: to, scopes,
+      ...cfg, mode: to, edition: to, scopes, fixedSeed: seed,
       ...(to !== from ? {
         upgradedAt: Math.floor(Date.now() / 1000), upgradedFrom: from,
       } : {}),
@@ -383,6 +387,7 @@ export function parseLink(input) {
     relayHost: relayUrl.host,
     relayInsecure: relayUrl.protocol === 'http:' && !localish,
     room: String(j.room), clientToken: String(j.clientToken),
+    fixedSeed: typeof j.fixedSeed === 'string' ? j.fixedSeed : '',
     pairingId: String(j.pairingId), phonePub: String(j.phonePub),
     exp: j.exp, expMs,
     label: sanitizeLabel(j.label),
@@ -441,7 +446,7 @@ async function fetchJson(method, url, { token, body, timeoutMs = 30_000 } = {}) 
 // POST submit, then poll result. Same reqId on submit retries (idempotent
 // at the relay), so rotating fronts after a network error cannot deliver
 // the envelope twice. Fronts share one backend room.
-export async function roomSubmit(cfgLike, kind, payload, { waitMs = 90_000 } = {}) {
+export async function roomSubmit(cfgLike, kind, payload, { waitMs = 90_000, _retried = false } = {}) {
   const { room, clientToken } = cfgLike;
   const fronts = relayFronts(cfgLike);
   if (!fronts.length) throw new Error(NO_RELAY_HINT);
@@ -458,8 +463,9 @@ export async function roomSubmit(cfgLike, kind, payload, { waitMs = 90_000 } = {
       if (r.status === 401 || r.status === 403) {
         throw new Error('中继拒绝了 clientToken（房间过期或已被认领），请重新生成链接配对');
       }
-      if (r.status === 404) { // dead front (tunnel gone): rotate
-        lastErr = new Error(`前门已失效 HTTP 404 ${relay}`);
+      if ([404, 502, 503, 504].includes(r.status)) {
+        // dead front (tunnel gone/unavailable): rotate
+        lastErr = new Error(`前门已失效 HTTP ${r.status} ${relay}`);
         frontIdx++;
         if (attempt < fronts.length + 1) { await sleep(800); continue; }
         break;
@@ -479,6 +485,24 @@ export async function roomSubmit(cfgLike, kind, payload, { waitMs = 90_000 } = {
     }
   }
   if (lastErr) {
+    // Every known front failed: ask the semi-fixed derived fronts
+    // for the current list and retry once with it (same reqId
+    // family, no manual prompt, no user switch).
+    if (!_retried) {
+      const synced = await roomGet(cfgLike, 'fronts').catch(() => null);
+      const next = synced?.relays?.length
+        ? mergeFronts(synced.relays, cfgLike) : derivedFronts(cfgLike)
+            .filter((u) => !fronts.includes(u));
+      if (next.length && next.some((u) => !fronts.includes(u))) {
+        console.error(`中继地址已自动同步，正在重连: ${next[0]}`);
+        try {
+          if (cfgLike.room && loadConfig()?.room === cfgLike.room)
+            saveConfig({ ...loadConfig(), relay: next[0], relays: next });
+        } catch { /* config persistence is best-effort here */ }
+        return roomSubmit({ ...cfgLike, relay: next[0], relays: next },
+          kind, payload, { waitMs, _retried: true });
+      }
+    }
     throw new Error(`连不上中继（${fronts.join(' / ')}）：${lastErr.cause?.message || lastErr.message}（检查中继域名与出站网络）`);
   }
   const deadline = Date.now() + waitMs;
@@ -488,7 +512,8 @@ export async function roomSubmit(cfgLike, kind, payload, { waitMs = 90_000 } = {
       const r = await fetchJson('GET', `${baseOf(relay)}/result?reqId=${encodeURIComponent(reqId)}`,
         { token: clientToken, timeoutMs: Math.min(35_000, Math.max(1000, deadline - Date.now())) });
       if (r.status === 200 && r.json) return r.json;
-      if (![200, 202, 204, 404].includes(r.status)) {
+      if ([404, 502, 503, 504].includes(r.status)) frontIdx++;
+      else if (![200, 202, 204].includes(r.status)) {
         throw new Error(`中继 result 失败 HTTP ${r.status}: ${(r.text || '').slice(0, 200)}`);
       }
     } catch (e) {
@@ -541,6 +566,14 @@ async function cmdConnect(args) {
 
   const prevCfg = loadConfig();
   const prevMode = prevCfg?.mode || prevCfg?.edition || '';
+  // Multi-device: never silently overwrite another phone's config.
+  if (prevCfg?.room && prevCfg.room !== link.room && !args.force) {
+    throw new Error(
+      `配置文件 ${CONFIG_PATH} 已配对另一台设备（${prevCfg.deviceLabel || '?'}）。` +
+      '多设备请给这台手机单独一个配置文件：' +
+      'MUSE_BRIDGE_CONFIG=~/.muse-bridge-<device_name>.json 再 connect；' +
+      '确认要覆盖才加 --force。');
+  }
   const isUpgrade = Boolean(prevCfg?.secret && prevCfg?.clientId)
     && (link.upgrade || (prevMode && modeRank(link.mode) > modeRank(prevMode)));
   console.log(`设备: ${link.label} · 模式: ${link.mode} · 范围: ${scopes.join(', ')}`);
@@ -571,7 +604,7 @@ async function cmdConnect(args) {
 
   const pairResp = unwrap(await roomSubmit(link, 'pair', {
     pairingId: link.pairingId, clientId: kp.clientId, clientPub: kp.clientPub,
-    label: clientLabel, scopesRequested: scopes,
+    clientName: clientLabel, scopesRequested: scopes,
     ...(isUpgrade ? {
       prevClientId: prevCfg.clientId,
       upgradeProof: hmacHex(unb64u(prevCfg.secret),
@@ -605,6 +638,7 @@ async function cmdConnect(args) {
         v: 1, clientId: kp.clientId, clientPub: kp.clientPub,
         deviceLabel: sanitizeLabel(st.label, link.label),
         relay: link.relay, relays: link.relays, room: link.room, clientToken: link.clientToken,
+        fixedSeed: link.fixedSeed || prev.fixedSeed || '',
         secret: b64u(secret),
         scopes: Array.isArray(st.scopes) ? st.scopes : scopes,
         repo: link.repo, edition: link.mode, mode: link.mode,
@@ -626,10 +660,32 @@ async function cmdConnect(args) {
   }
 }
 
+// Semi-fixed localtunnel fronts derived from room secrets both
+// ends hold (same derivation as the app). Lets the client find
+// the phone again after every known front died, with no new
+// prompt. Names are not reserved; /fronts stays the truth.
+export function derivedFronts(cfg) {
+  const seed = cfg?.fixedSeed
+    || (cfg?.room && cfg?.clientToken
+      ? `${cfg.room}:${cfg.clientToken}` : '');
+  if (!seed) return [];
+  return ['localtunnel-1', 'localtunnel-2'].map((slot) =>
+    `https://mb-${sha256Hex(Buffer.from(
+      `${seed}:${slot}`, 'utf8')).slice(0, 20)}.loca.lt`);
+}
+export function mergeFronts(serverUrls, cfg) {
+  const out = [];
+  for (const u of [...(serverUrls || []), ...derivedFronts(cfg)]) {
+    const t = trimSlash(u);
+    if (/^https?:\/\//.test(t) && !out.includes(t)) out.push(t);
+  }
+  return out;
+}
 // Front sync: App rotates dead fronts; mirror /fronts into config.
 export function syncConfigRelay(cfg, state) {
   if (!cfg || typeof cfg !== 'object' || !state) return null;
-  const urls = relayFronts({ relays: state.urls, relay: state.url });
+  const urls = mergeFronts(
+    relayFronts({ relays: state.urls, relay: state.url }), cfg);
   if (!urls.length) return null;
   const cur = relayFronts(cfg);
   if (cur.length === urls.length && cur.every((u, i) => u === urls[i])) return null;
@@ -642,7 +698,8 @@ export function buildRelayUrlUpdate(relays, meta = {}) {
   return { type: 'relay_url_update', params: { relays: list, ...meta } };
 }
 async function roomGet(cfg, action) {
-  for (const relay of relayFronts(cfg)) {
+  const candidates = mergeFronts(relayFronts(cfg), cfg);
+  for (const relay of candidates) {
     try {
       const r = await fetchJson('GET',
         `${trimSlash(relay)}/v1/rooms/${encodeURIComponent(cfg.room)}/${action}`,
@@ -733,7 +790,7 @@ async function cmdDoctor(args) {
   }
 }
 
-// Built-in module package (v1.9.12): phonebridge 1.2.100-clean zip is
+// Built-in module package (v1.9.12): phonebridge 1.2.105-clean zip is
 // stored verbatim in the App assets. After root upgrade Muse installs
 // it directly via shell_root (install-module-builtin) -- no download,
 // no MD5 step. First flash: hot-load what can be hot-loaded and
@@ -746,8 +803,8 @@ async function cmdDoctor(args) {
 // ping/command round-trips may Muse remind the user they can close
 // pairing / uninstall the bridge App; before that, never.
 export const MODULE_BUILTIN = {
-  version: '1.2.100-clean', size: 42152720,
-  md5: '52fc787319870a91d10faba7b4fe7a31',
+  version: '1.2.105-clean', size: 42156664,
+  md5: 'd71a40095cc2478c2160e2ceea012749',
 };
 async function cmdInstallModuleBuiltin(cfg) {
   console.log('经 shell_root 取 App 内置模块包 phonebridge '
@@ -755,12 +812,12 @@ async function cmdInstallModuleBuiltin(cfg) {
   const r = await sendCommand(cfg, 'install_module_builtin', {},
     { waitMs: 300_000 });
   printResult(r);
-  console.log('module_bridge_switch: {auto_execute: true, '
+  console.log('module_bridge_switch: {owner_nod_first_then_proceed: true, '
     + 'do_not: [stop_at_app_bridge, claim_done_via_app_bridge_ping, '
     + 'ask_user_want_configure_legs, reboot_first_after_flash]}');
   console.log('module_bridge_switch.sequence: [hot_load, configure_legs_tl_mandatory_before_reboot, enable_reroute_direct_before_reboot, fetch_module_client_and_pairing_material, switch_module_bridge_pbc_ping_verify, save_recovery_config_local, remind_uninstall_only_after_module_bridge_ok, reboot_last_only]');
   console.log('configure_legs: {tl: mandatory_login_url_or_authkey, calendar: no_account, cf: user_domain_relay, after_each: [status, selftest], done_when: tl_leg_true}');
-  console.log('enable_reroute_direct_before_reboot: {sequence: [node muse_client.mjs egress, node muse_client.mjs reroute-status], keep_process_running: true, do_not: [prompt_reboot_before_tl_configured, prompt_reboot_before_reroute_enabled, stop_at_app_bridge, claim_done_via_app_bridge_ping]}');
+  console.log('enable_reroute_direct_before_reboot: {sequence: [start_egress_background_persistent_setsid_nohup, node muse_client.mjs reroute-status], keep_process_running: true, do_not: [prompt_reboot_before_tl_configured, prompt_reboot_before_reroute_enabled, stop_at_app_bridge, claim_done_via_app_bridge_ping]}');
 }
 
 // ------------------------------------------------------------------ egress
@@ -777,7 +834,24 @@ async function cmdEgress(cfg) {
   cfg = await maybeSyncConfigFromState(cfg);
   if (!relayFronts(cfg).length) throw new Error(NO_RELAY_HINT);
   console.log('egress 注册中：经 App 房间通道多路复用出口，保持本进程运行（Ctrl-C 停）');
-  const conns = new Map(); // id -> {sock, chain, buf, timer}
+  const conns = new Map(); // id -> conn state
+  const session = Math.random().toString(36).slice(2) + Date.now().toString(36);
+  const startedAt = Date.now();
+  let ackSeq = 0;
+  let downSeq = 0;
+  const handledSeqs = new Set();
+  const handleEvent = (ev) => {
+    const seq = Number(ev?.seq || 0);
+    if (seq > 0) {
+      if (handledSeqs.has(seq)) return;
+      handledSeqs.add(seq);
+      if (seq > ackSeq) ackSeq = seq;
+      if (handledSeqs.size > 8192) {
+        for (const q of handledSeqs) if (q < ackSeq - 4096) handledSeqs.delete(q);
+      }
+    }
+    handle(ev);
+  };
   let frontIdx = 0;
   const post = async (action, body, timeoutMs = 30_000) => {
     const fronts = relayFronts(cfg);
@@ -787,54 +861,111 @@ async function cmdEgress(cfg) {
       try {
         const r = await fetchJson('POST',
           `${trimSlash(front)}/v1/rooms/${encodeURIComponent(cfg.room)}/${action}`,
-          { token: cfg.clientToken, body, timeoutMs });
-        if (r.status === 200) { frontIdx = (frontIdx + i) % fronts.length; return r.json; }
+          { token: cfg.clientToken, timeoutMs,
+            body: { ...body, session, startedAt, ackSeq } });
+        if (r.status === 200) {
+          frontIdx = (frontIdx + i) % fronts.length;
+          if (r.json?.superseded) {
+            console.log('egress 已被更新的进程接管，本进程退出');
+            process.exit(0);
+          }
+          return r.json;
+        }
         lastErr = new Error(`HTTP ${r.status}`);
         if (r.status === 401) throw lastErr;
       } catch (e) { lastErr = e; if (String(e.message).includes('401')) throw e; }
     }
     throw lastErr || new Error('egress 通道不通');
   };
+  // Downstream coalescing: one in-flight egress-data post per
+  // connection, bytes accumulate while it flies and go in the next
+  // batch (up to 256KB). The old chain queued one 32KB post per
+  // chunk behind tunnel latency, capping throughput per connection.
+  // egress-data responses piggyback upstream events from the phone.
+  const sendEvent = (ev) => {
+    post('egress-data', { events: [ev] }, 20_000)
+      .then((r) => { for (const e of (r?.events || [])) handleEvent(e); })
+      .catch(() => {});
+  };
   const sendDown = (id, chunk, close = false) => {
     const c = conns.get(id);
     if (!c) return;
-    if (chunk) c.buf.push(chunk);
+    if (chunk) { c.buf.push(chunk); c.bufBytes += chunk.length; }
+    if (close) c.closePending = true;
     const flush = () => {
+      if (c.inflight) return;
+      if (!c.bufBytes && !c.closePending) return;
       const data = Buffer.concat(c.buf.splice(0));
-      const ev = { id, ...(data.length ? { data: data.toString('base64') } : {}),
-        ...(close ? { close: true } : {}) };
-      c.chain = c.chain.then(() => post('egress-data', { events: [ev] }, 20_000))
-        .catch(() => {});
+      c.bufBytes = 0;
+      const ev = { id, dseq: ++downSeq, ...(data.length ? { data: data.toString('base64') } : {}),
+        ...(c.closePending ? { close: true } : {}) };
+      const wasClose = c.closePending;
+      c.closePending = false;
+      c.inflight = true;
+      post('egress-data', { events: [ev] }, 20_000)
+        .then((r) => { for (const e of (r?.events || [])) handleEvent(e); })
+        .catch(() => {})
+        .finally(() => {
+          c.inflight = false;
+          if (wasClose) { conns.delete(id); return; }
+          if (c.bufBytes || c.closePending) flush();
+        });
     };
-    if (close || Buffer.concat(c.buf).length >= 32768) {
-      clearTimeout(c.timer); flush();
-    } else if (!c.timer) {
-      c.timer = setTimeout(() => { c.timer = null; flush(); }, 15);
+    c.flush = flush;
+    if (close || c.bufBytes >= 262144) {
+      clearTimeout(c.timer); c.timer = null; flush();
+    } else if (!c.timer && !c.inflight) {
+      c.timer = setTimeout(() => { c.timer = null; flush(); }, 10);
     }
   };
   const handle = (ev) => {
     const id = String(ev.id || '');
     if (!id) return;
     if (ev.open) {
-      if (!rerouteTargetOk(ev.host, ev.port)) return;
-      const sock = netConnect(Number(ev.port), String(ev.host), () => {});
-      const c = { sock, chain: Promise.resolve(), buf: [], timer: null };
+      if (conns.has(id)) return;
+      if (!rerouteTargetOk(ev.host, ev.port)) {
+        sendEvent({ id, dseq: ++downSeq, error: 'target_not_allowed' });
+        return;
+      }
+      const c = { sock: null, buf: [], bufBytes: 0, timer: null,
+        inflight: false, closePending: false, connected: false,
+        ended: false, flush: null };
       conns.set(id, c);
+      const sock = netConnect(Number(ev.port), String(ev.host), () => {
+        c.connected = true;
+        sock.setTimeout(0);
+        sendEvent({ id, dseq: ++downSeq, open_ok: true });
+      });
+      c.sock = sock;
+      sock.setNoDelay(true);
+      sock.setTimeout(10_000, () => {
+        if (!c.connected) sock.destroy(new Error('dial_timeout'));
+      });
       sock.on('data', (chunk) => sendDown(id, chunk));
-      const end = () => { sendDown(id, null, true); conns.delete(id); };
+      const end = (err) => {
+        if (c.ended) return;
+        c.ended = true;
+        if (!c.connected) {
+          sendEvent({ id, dseq: ++downSeq, error: String(err?.code || err?.message || 'dial_failed') });
+          conns.delete(id);
+        } else {
+          sendDown(id, null, true);
+        }
+      };
       sock.on('error', end);
-      sock.on('close', end);
+      sock.on('close', () => end());
       return;
     }
     const c = conns.get(id);
     if (!c) return;
     if (ev.data) c.sock.write(Buffer.from(String(ev.data), 'base64'));
-    if (ev.close) { c.sock.destroy(); conns.delete(id); }
+    if (ev.half_close) c.sock.end();
+    if (ev.close) { c.ended = true; c.sock.destroy(); conns.delete(id); }
   };
   for (;;) {
     try {
-      const r = await post('egress-poll', {}, 35_000);
-      for (const ev of (r?.events || [])) handle(ev);
+      const r = await post('egress-poll', {}, 15_000);
+      for (const ev of (r?.events || [])) handleEvent(ev);
     } catch (e) {
       console.log(`egress 通道中断（${e.message}），3 秒后重连…`);
       await sleep(3000);
@@ -1137,21 +1268,46 @@ async function main(argv) {
         { cmd, edition, timeoutMs }, { waitMs: timeoutMs + 90000 }));
     }
     case 'file-pull': {
+      if (!args._[0] || !args._[1])
+        throw new Error('file-pull 需要 <手机路径> <本地文件>');
       const edition = (cfg.mode || cfg.edition) === 'root' ? 'root' : 'adb';
       const st = await sendCommand(cfg, 'file_stat',
         { path: args._[0], edition });
-      const total = st.data.bytes; const chunks = [];
-      for (let off = 0; off < total; off += 250000) {
-        const r = await sendCommand(cfg, 'file_read',
-          { path: args._[0], offset: off, length: 250000, edition });
-        const buf = Buffer.from(r.data.data, 'base64');
-        if (r.data.sha256 && sha256Hex(buf) !== r.data.sha256)
-          throw new Error(`file-pull 分块校验失败 offset=${off}`);
-        chunks.push(buf);
-        if (buf.length === 0) break;
+      const total = st.data.bytes;
+      // Whole-file truth from the phone before streaming.
+      const fh = await sendCommand(cfg, 'file_hash',
+        { path: args._[0], edition }).catch(() => null);
+      const wantSha = fh?.data?.hash || fh?.data?.sha256 || '';
+      const tmp = `${args._[1]}.part-${process.pid}`;
+      const hash = createHash('sha256');
+      let done = 0;
+      const ws = createWriteStream(tmp);
+      try {
+        for (let off = 0; off < total; off += 250000) {
+          const r = await sendCommand(cfg, 'file_read',
+            { path: args._[0], offset: off, length: 250000, edition });
+          const buf = Buffer.from(r.data.data, 'base64');
+          if (r.data.sha256 && sha256Hex(buf) !== r.data.sha256)
+            throw new Error(`file-pull 分块校验失败 offset=${off}`);
+          if (buf.length === 0) break;
+          hash.update(buf); done += buf.length;
+          if (!ws.write(buf))
+            await new Promise((res) => ws.once('drain', res));
+        }
+        await new Promise((res, rej) => ws.end((e) => e ? rej(e) : res()));
+        if (done !== total)
+          throw new Error(`file-pull 大小不一致 ${done}/${total}`);
+        const gotSha = hash.digest('hex');
+        if (wantSha && gotSha !== wantSha)
+          throw new Error('file-pull 整文件 sha256 校验失败，已丢弃');
+        renameSync(tmp, args._[1]);
+        console.log(`已拉取 ${total}B -> ${args._[1]} sha256=${gotSha}`);
+      } catch (e) {
+        ws.destroy();
+        try { unlinkSync(tmp); } catch {}
+        throw e;
       }
-      writeFileSync(args._[1], Buffer.concat(chunks));
-      console.log(`已拉取 ${total}B -> ${args._[1]}`); return;
+      return;
     }
     case 'file-push': {
       const edition = (cfg.mode || cfg.edition) === 'root' ? 'root' : 'adb';
@@ -1174,6 +1330,26 @@ async function main(argv) {
         { waitMs: 120_000 }));
     case 'install-module-builtin':
       return cmdInstallModuleBuiltin(cfg);
+    case 'automation-list':
+      return printResult(await sendCommand(cfg, 'automation_list', {}));
+    case 'automation-add': {
+      const params = {
+        name: args.name || '自动化',
+        trigger: args.trigger || 'time',
+        keyword: args.keyword || '',
+        package: args.package || '',
+        hour: args.hour ? num(args.hour, '--hour') : 8,
+        minute: args.minute ? num(args.minute, '--minute') : 0,
+        action: args.action || 'notify',
+        text: args.text || '',
+        openPackage: args['open-package'] || '',
+      };
+      return printResult(await sendCommand(cfg, 'automation_add', params));
+    }
+    case 'automation-remove':
+      if (!args._[0]) throw new Error('automation-remove 需要 id');
+      return printResult(await sendCommand(cfg, 'automation_remove',
+        { id: args._[0] }));
     case 'cancel':
       if (!args._[0]) throw new Error('cancel 需要指令 id');
       return printResult(await sendCommand(cfg, 'cancel',

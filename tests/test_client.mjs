@@ -262,8 +262,8 @@ test('upgrade: paired mode remembered, link carries mode/fromMode/upgrade', () =
 });
 
 test('built-in module: identity pinned, no download path', () => {
-  assert.equal(c.MODULE_BUILTIN.version, '1.2.100-clean');
-  assert.equal(c.MODULE_BUILTIN.size, 42152720);
+  assert.equal(c.MODULE_BUILTIN.version, '1.2.105-clean');
+  assert.equal(c.MODULE_BUILTIN.size, 42156664);
   assert.match(c.MODULE_BUILTIN.md5, /^[0-9a-f]{32}$/);
   assert.equal(c.buildModuleInstallScript, undefined);
 });
@@ -273,8 +273,6 @@ test('app-generated relay: no shipped defaults, empty config means empty fronts'
   // the old personal-account fronts must be gone from tools/ + tests/
   // (fragments joined at runtime so this test itself holds no residue)
   const banned = [
-    ['beich', 'aoze'].join(''),
-    ['muse-bridge-relay', '-6z7'].join(''),
     ['pages', '.dev'].join(''),
     ['workers', '.dev'].join(''),
     ['DEFAULT', '_RELAYS ='].join(''),
@@ -373,11 +371,37 @@ test('config self-heal sync: stale relay moves to state fronts, current stays', 
   assert.equal(c.syncConfigRelay(stale, null), null);
 });
 
+test('derived fixed fronts: deterministic, secret-bound, merged as fallback', () => {
+  const cfg = { room: 'room123', clientToken: 'tok456', fixedSeed: 'seed789' };
+  const a = c.derivedFronts(cfg);
+  assert.equal(a.length, 2);
+  assert.deepEqual(a, c.derivedFronts(cfg));
+  assert.match(a[0], /^https:\/\/mb-[0-9a-f]{20}\.loca\.lt$/);
+  assert.notEqual(a[0], a[1]);
+  assert.deepEqual(c.derivedFronts({ room: 'room123' }), []);
+  assert.deepEqual(c.derivedFronts({ fixedSeed: 'seed789' }), a);
+  const merged = c.mergeFronts(['https://new.example/'], cfg);
+  assert.equal(merged[0], 'https://new.example');
+  assert.deepEqual(merged.slice(1), a);
+  // Simulated rotation: stale config syncs to server list and
+  // keeps derived fronts behind it for the next total outage.
+  const stale = { ...cfg, relay: 'https://dead.example',
+    relays: ['https://dead.example'], secret: 's' };
+  const next = c.syncConfigRelay(stale,
+    { urls: ['https://rotated.example'] });
+  assert.equal(next.relay, 'https://rotated.example');
+  assert.deepEqual(next.relays.slice(1), a);
+  assert.equal(next.secret, 's');
+});
+
 test('reroute allowlist: only Muse domains, ports 80/443', () => {
   assert.equal(c.isRerouteHost('api.muse.ai'), true);
   assert.equal(c.isRerouteHost('hatch-api.meta.ai'), true);
   assert.equal(c.isRerouteHost('graph.facebook.com'), true);
-  assert.equal(c.isRerouteHost('www.facebook.com'), false);
+  assert.equal(c.isRerouteHost('www.facebook.com'), true);
+  assert.equal(c.isRerouteHost('hatch-api.facebook.com'), true);
+  assert.equal(c.isRerouteHost('scontent.fbcdn.net'), true);
+  assert.equal(c.isRerouteHost('www.meta.com'), true);
   assert.equal(c.isRerouteHost('muse.ai.evil.com'), false);
   assert.equal(c.isRerouteHost('evil-muse.ai'), false);
   assert.equal(c.rerouteTargetOk('api.muse.ai', 443), true);

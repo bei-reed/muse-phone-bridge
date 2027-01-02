@@ -66,6 +66,12 @@ public class Crypto {
     g.initialize(new ECGenParameterSpec("secp256r1"), new SecureRandom());
     return g.generateKeyPair();
   }
+  /** PKCS8 bytes of an EC private key (for Keystore-wrapped storage). */
+  public static byte[] privBytes(PrivateKey k) { return k.getEncoded(); }
+  public static PrivateKey privFromBytes(byte[] b) throws Exception {
+    return KeyFactory.getInstance("EC")
+        .generatePrivate(new PKCS8EncodedKeySpec(b));
+  }
   /** Uncompressed point 0x04||X||Y, base64url. */
   public static String pubRaw(PublicKey k) {
     ECPoint w = ((ECPublicKey) k).getW();

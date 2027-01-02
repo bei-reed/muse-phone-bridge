@@ -1,4 +1,4 @@
-# Source layout (v1.9.40)
+# Source layout (v1.9.50)
 
 - `app/` — Android app source (Java, no Gradle; built by `build.sh` with aapt2/javac/d8).
 - `tools/muse_client.mjs` — Muse-side client (Node >= 18, zero dependencies).

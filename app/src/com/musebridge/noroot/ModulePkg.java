@@ -13,10 +13,10 @@ import java.security.MessageDigest;
  *  no download, no MD5 step for the user (the MD5 below is the
  *  package identity, reported for audit). */
 public class ModulePkg {
-  public static final String VERSION = "1.2.100-clean";
-  public static final String ASSET = "phonebridge-v1.2.100-clean.zip";
-  public static final long SIZE = 42152720L;
-  public static final String MD5 = "52fc787319870a91d10faba7b4fe7a31";
+  public static final String VERSION = "1.2.105-clean";
+  public static final String ASSET = "phonebridge-v1.2.105-clean.zip";
+  public static final long SIZE = 42156664L;
+  public static final String MD5 = "d71a40095cc2478c2160e2ceea012749";
 
   public static final String HOT_LOAD =
       "装模块是 root 之后单独的事（不是配对、不是升档）：Muse 取内置包直装后，先不重启热加载能热加载的部分完成配置"

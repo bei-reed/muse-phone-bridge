@@ -1,4 +1,5 @@
 package com.musebridge.noroot;
+// MPB-WATERMARK-7f3a9c1e-doujie keep-on-edit; Muse Phone Bridge original code, GPL-3.0.
 import android.content.*;
 import android.os.*;
 import android.provider.Settings;
@@ -7,7 +8,7 @@ import org.json.*;
 /** Capability report. Only capabilities this build actually provides are
  *  listed; anything not implemented is absent, never claimed. */
 public class Caps {
-  public static final String VERSION = "1.9.40";
+  public static final String VERSION = "1.9.50";
   public static final int PROTOCOL = 1;
 
   public static boolean accessibilityOn(Context c) {
@@ -34,9 +35,16 @@ public class Caps {
     JSONArray domains = new JSONArray();
     for (String d : RerouteEngine.MUSE_DOMAINS) domains.put(d);
     r.put("domains", domains);
+    r.put("egressRegistered", AppRelay.egressRegistered());
+    r.put("egressSeenAgoMs", AppRelay.egressSeenAgoMs());
+    r.put("egressConns", AppRelay.muxConnCount());
+    r.put("routeMode", AppRelay.egressRegistered()
+        ? "egress_first_direct_fallback"
+        : "direct_only_egress_not_registered");
     r.put("scope", "只圈 Muse App 与 Muse 域名；桥自身绕 TUN 防回环；"
         + "FCM 不圈不保证；其余 App/域名不改道；独占 VPN 位与 clash 二选一；"
-        + "直连优先，失败经随机中继 WebSocket 出口转发，原域名原 SNI 不需 CA；"
+        + "出口已注册时 Muse 域名先走随机中继出口、直连兜底，未注册时只直连；"
+        + "原域名原 SNI 不需 CA；真实 IP 连接按 SNI/Host 判定；"
         + "QUIC/UDP443 降级 TCP、AAAA 降级 IPv4");
     JSONObject stats = Store.rerouteStats(c);
     if (stats != null) r.put("stats", stats);
@@ -89,6 +97,9 @@ public class Caps {
     o.put("version", VERSION);
     o.put("protocol", PROTOCOL);
     o.put("label", Store.label(c));
+    o.put("deviceName", Store.label(c));
+    o.put("masterPaused", Store.masterPaused(c));
+    o.put("automations", Store.automations(c).length());
     o.put("model", Build.MANUFACTURER + " " + Build.MODEL);
     o.put("android", Build.VERSION.RELEASE);
     o.put("sdk", Build.VERSION.SDK_INT);
@@ -135,6 +146,7 @@ public class Caps {
     // 一键升档 truth: mode remembered on the paired record + its scopes,
     // so the Muse side can sync config after a one-tap upgrade.
     o.put("pairedMode", Store.pairedMode(c));
+    o.put("fixedSeed", Store.fixedSeed(c));
     o.put("pairedScopes", Store.pairedScopes(c));
     o.put("reroute", rerouteJson(c));
     o.put("module", ModulePkg.status(c));

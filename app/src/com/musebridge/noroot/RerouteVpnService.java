@@ -114,6 +114,7 @@ public class RerouteVpnService extends VpnService {
       b.addAddress("fd00:8800::2", 128);
       b.addRoute("::", 0);
       b.addDnsServer("10.88.0.1");
+      if (Build.VERSION.SDK_INT >= 29) b.setMetered(false);
       for (String pkg : pkgs) b.addAllowedApplication(pkg);
       b.setBlocking(true);
       Intent cfg = new Intent(this, MainActivity.class);
@@ -236,9 +237,26 @@ public class RerouteVpnService extends VpnService {
   RerouteEngine.Upstream connectUpstream(String host, int port,
       boolean muse, RerouteEngine.UpstreamListener listener)
       throws IOException {
-    long badUntil = directBadUntil.getOrDefault(host, 0L);
-    if (muse && System.currentTimeMillis() < badUntil) {
-      return wsEgress(host, port, listener);
+    // Egress FIRST for Muse domains when the paired Muse has its
+    // egress process registered. Direct-first was the user-visible
+    // failure: TCP connect to a Muse IP often succeeds, then the
+    // TLS ClientHello is reset by SNI filtering, the first
+    // connection dies, and the app does not always retry into the
+    // 2-minute bad-mark window. Reroute means reroute. Direct stays
+    // as fallback when no egress is registered or egress dialing
+    // fails, so turning the switch on is never worse than off.
+    if (muse && Store.clients(this).length() > 0
+        && AppRelay.egressCount() > 0) {
+      try {
+        return wsEgress(host, port, listener);
+      } catch (IOException e) {
+        try {
+          return directConnect(host, port, muse, listener);
+        } catch (IOException e2) {
+          throw new IOException("备用连接失败（" + e.getMessage()
+              + "），直连也失败（" + e2.getMessage() + "）");
+        }
+      }
     }
     try {
       return directConnect(host, port, muse, listener);
@@ -248,7 +266,7 @@ public class RerouteVpnService extends VpnService {
         return wsEgress(host, port, listener);
       } catch (IOException e2) {
         throw new IOException("直连失败（" + e.getMessage()
-            + "），随机中继出口也失败（" + e2.getMessage() + "）");
+            + "），备用连接也失败（" + e2.getMessage() + "）");
       }
     }
   }
@@ -258,11 +276,16 @@ public class RerouteVpnService extends VpnService {
     Socket socket = new Socket();
     protect(socket);
     InetAddress[] addrs = InetAddress.getAllByName(host);
+    // IPv4 first: serially timing out on IPv6 addresses on a v4-only
+    // network delayed SYN-ACK by many seconds.
+    java.util.Arrays.sort(addrs, (a, b) ->
+        Boolean.compare(b instanceof Inet4Address,
+            a instanceof Inet4Address));
     IOException last = null;
     boolean connected = false;
     for (InetAddress a : addrs) {
       try {
-        socket.connect(new InetSocketAddress(a, port), muse ? 2500 : 8000);
+        socket.connect(new InetSocketAddress(a, port), muse ? 1500 : 8000);
         connected = true;
         break;
       } catch (IOException e) {
@@ -276,6 +299,11 @@ public class RerouteVpnService extends VpnService {
       throw last != null ? last : new IOException("connect failed");
     }
     socket.setTcpNoDelay(true);
+    // First-byte watchdog: SNI silent-drop leaves TCP open with no
+    // reply forever. Poll with a short timeout until first
+    // downstream byte; if the client sent and nothing came back
+    // within 3.5s, kill and mark the domain bad for egress retry.
+    socket.setSoTimeout(500);
     final Socket s = socket;
     final long bornAt = System.currentTimeMillis();
     final boolean[] gotDown = {false};
@@ -284,16 +312,35 @@ public class RerouteVpnService extends VpnService {
       byte[] buf = new byte[16384];
       try {
         InputStream in = s.getInputStream();
-        int n;
-        while ((n = in.read(buf)) > 0) {
+        long sentAt = 0;
+        while (true) {
+          int n;
+          try {
+            n = in.read(buf);
+          } catch (java.net.SocketTimeoutException te) {
+            if (gotDown[0]) { s.setSoTimeout(0); continue; }
+            if (sentUp[0] && sentAt == 0)
+              sentAt = System.currentTimeMillis();
+            if (muse && sentUp[0] && sentAt > 0
+                && System.currentTimeMillis() - sentAt > 3500) {
+              directBadUntil.put(host,
+                  System.currentTimeMillis() + 120_000);
+              break;
+            }
+            if (!sentUp[0]
+                && System.currentTimeMillis() - bornAt > 120_000)
+              break;
+            continue;
+          }
+          if (n <= 0) break;
+          if (!gotDown[0]) s.setSoTimeout(0);
           gotDown[0] = true;
           listener.onData(buf, 0, n);
         }
       } catch (IOException ignored) {}
       // SNI-reset pattern: client sent data, nothing came back, died
       // fast -> next retry for this Muse domain uses 随机中继出口.
-      if (muse && sentUp[0] && !gotDown[0]
-          && System.currentTimeMillis() - bornAt < 4000) {
+      if (muse && sentUp[0] && !gotDown[0]) {
         directBadUntil.put(host, System.currentTimeMillis() + 120_000);
       }
       listener.onClosed();
@@ -482,8 +529,13 @@ public class RerouteVpnService extends VpnService {
       b.append("\n· 直连：不通，会自动走备用连接");
     }
     t0 = System.currentTimeMillis();
-    if (!Store.hasRelay(c) || Store.roomId(c).isEmpty()) {
+    if (!Store.hasRelay(c) || Store.roomId(c).isEmpty()
+        || Store.clients(c).length() == 0) {
       b.append("\n· 备用连接：还没配对，先配对再测");
+      return b.toString();
+    }
+    if (AppRelay.egressCount() == 0) {
+      b.append("\n· 备用连接：还没准备好。让 Muse 按配对提示启动改道出口，再测");
       return b.toString();
     }
     // Reuse the service connector path without a running TUN: a
@@ -500,6 +552,8 @@ public class RerouteVpnService extends VpnService {
             public void onData(byte[] d, int o, int l) {}
             public void onClosed() { closed[0] = true; }
           });
+      // wsEgress now waits for the Muse side to confirm its dial,
+      // so reaching here means the egress really connected.
       b.append("\n· 备用连接：通");
       up.close();
     } catch (Exception e) {

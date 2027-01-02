@@ -37,9 +37,15 @@ AES-256-GCM 密封的指令 JSON，sig 为 HMAC 校验；结果信封
 - POST /v1/rooms/:room/upgrade-ack 升档同步回执。
 - POST /v1/rooms/:room/egress-poll + egress-data 改道出口：
   Muse 侧 `egress` 命令长轮询房间 HTTP 通道多路复用 TCP
-  （open/data/close 事件，data 为 base64；原域名 SNI 端到端、
-  不需 CA）。不依赖 WebSocket 升级——HTTP 型随机前门不转发
-  升级请求，出口必须走与配对/命令相同的 HTTP 通道。
+  （open/open_ok/error/data/half_close/close 事件，data 为
+  base64；原域名 SNI 端到端、不需 CA）。open 必须等 Muse 侧
+  open_ok 确认拨通才算成功；事件带 seq、客户端 ackSeq 确认后
+  手机才删队列，响应丢失会重放、客户端按 seq 去重；下行事件
+  带 dseq，手机去重；单 egress 租约，新进程接管、旧进程收到
+  superseded 退出。配对成功后免 root/ADB 的 Muse 应后台常驻
+  启动 egress，主人在 App 开改道只需点开关。不依赖 WebSocket
+  升级——HTTP 型随机前门不转发升级请求，出口必须走与配对/
+  命令相同的 HTTP 通道。
 
 ## 升档
 升档通知存 App 本地；Muse status 同步模式/范围后经
@@ -47,6 +53,9 @@ upgrade-ack 回执，App 读回执判据。不用升档数据、
 不用核对码、不用重新配对。root/ADB 由用户在 App 选择。
 
 ## 改道直连
-只圈 Muse App 与 Muse 域名，桥自身绕 TUN；直连优先，
-失败经 egress 出口；FCM 不保证；VPN 位独占、与 clash
-二选一。
+只圈 Muse App 与 Muse 域名（muse.ai/meta.ai/
+facebook.com/fbcdn.net/meta.com），桥自身绕 TUN；出口已
+注册时 Muse 域名先走 egress、直连兜底，未注册时只直连；
+真实 IP 连接（DoH/缓存 DNS）按 SNI/Host 判定，QUIC UDP/443
+降级 TCP；status.reroute.egressRegistered 为出口真值。
+FCM 不保证；VPN 位独占、与 clash 二选一。

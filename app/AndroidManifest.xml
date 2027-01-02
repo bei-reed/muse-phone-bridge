@@ -1,16 +1,18 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.musebridge.noroot" android:versionCode="230" android:versionName="1.9.40">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.musebridge.noroot" android:versionCode="240" android:versionName="1.9.50">
     <uses-permission android:name="android.permission.INTERNET"/>
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC"/>
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
+    <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT"/>
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS"/>
     <uses-permission android:name="android.permission.WAKE_LOCK"/>
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE"/>
     <uses-permission android:name="android.permission.CHANGE_WIFI_STATE"/>
     <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES"/>
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>
     <uses-permission android:name="moe.shizuku.manager.permission.API_V23"/>
     <!-- Declared so adb_bootstrap can pm grant them via Shizuku/su. -->
     <uses-permission android:name="android.permission.WRITE_SECURE_SETTINGS"/>
@@ -19,8 +21,8 @@
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW"/>
     <queries><package android:name="moe.shizuku.privileged.api"/></queries>
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE"/>
-    <application android:label="Muse Bridge" android:icon="@mipmap/ic_launcher" android:allowBackup="false" android:usesCleartextTraffic="false" android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
-        <activity android:name=".MainActivity" android:exported="true">
+    <application android:label="Muse Phone Bridge" android:icon="@mipmap/ic_launcher" android:allowBackup="false" android:usesCleartextTraffic="false" android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
+        <activity android:name=".MainActivity" android:exported="true" android:launchMode="singleTop">
             <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
         </activity>
         <service android:name=".BridgeService" android:exported="false" android:foregroundServiceType="dataSync"/>
@@ -28,14 +30,16 @@
             <intent-filter><action android:name="android.net.VpnService"/></intent-filter>
             <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" android:value="vpn reroute for Muse app only: DNS/SNI split, direct first, VM egress fallback"/>
         </service>
-        <service android:name=".BridgeAccessibilityService" android:exported="true" android:label="Muse Bridge 无障碍" android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+        <service android:name=".BridgeAccessibilityService" android:exported="true" android:label="Muse Phone Bridge 无障碍" android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
             <intent-filter><action android:name="android.accessibilityservice.AccessibilityService"/></intent-filter>
             <meta-data android:name="android.accessibilityservice" android:resource="@xml/accessibility_config"/>
         </service>
-        <service android:name=".BridgeNotificationListener" android:exported="true" android:label="Muse Bridge 通知" android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
+        <service android:name=".BridgeNotificationListener" android:exported="true" android:label="Muse Phone Bridge 通知" android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
             <intent-filter><action android:name="android.service.notification.NotificationListenerService"/></intent-filter>
         </service>
         <provider android:name="rikka.shizuku.ShizukuProvider" android:authorities="com.musebridge.noroot.shizuku" android:multiprocess="false" android:enabled="true" android:exported="true" android:permission="android.permission.INTERACT_ACROSS_USERS_FULL"/>
+        <provider android:name=".ApkFileProvider" android:authorities="com.musebridge.noroot.files" android:exported="false" android:grantUriPermissions="true"/>
+        <receiver android:name=".AutomationEngine$AlarmReceiver" android:exported="false"/>
         <receiver android:name=".BootReceiver" android:exported="true">
             <intent-filter><action android:name="android.intent.action.BOOT_COMPLETED"/>
             <action android:name="android.intent.action.MY_PACKAGE_REPLACED"/>
